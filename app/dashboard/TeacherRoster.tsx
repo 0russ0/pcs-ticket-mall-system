@@ -152,6 +152,11 @@ export default function TeacherRoster({ rosterItems }: { rosterItems: RosterItem
                 Manage class →
               </Link>
             )}
+            {selected.type === "class" && !selected.classGroupId && (
+              <Link href={`/dashboard/classes/roster/${selected.value}`} className="text-xs text-blue-600 hover:underline font-medium whitespace-nowrap">
+                Edit roster →
+              </Link>
+            )}
           </div>
         )}
       </div>
