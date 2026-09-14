@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useMemo } from "react";
 import Image from "next/image";
+import Link from "next/link";
 import GoldenBulldogModal from "@/components/GoldenBulldogModal";
 import DrawingWheel from "./DrawingWheel";
 import GBRankings from "./GBRankings";
@@ -111,6 +112,11 @@ export default function GoldenBulldogPageClient({ role }: { role: string }) {
           <h1 className="text-2xl font-bold">Golden Bulldog Award</h1>
           <p className="text-gray-500 text-sm">Recognize a student for exceptional behavior</p>
         </div>
+        {role === "power_user" && (
+          <Link href="/dashboard/golden-bulldog/report" className="text-sm text-blue-600 hover:underline font-medium whitespace-nowrap">
+            📊 Full Report
+          </Link>
+        )}
         {(role === "admin" || role === "teacher" || role === "power_user") && (
           <button onClick={() => setShowModal(true)} className="btn btn-primary bg-amber-500 hover:bg-amber-600 whitespace-nowrap">
             + Award Golden Bulldog

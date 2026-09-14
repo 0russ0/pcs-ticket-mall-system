@@ -199,6 +199,7 @@ async function TeacherDashboard({ schoolId, isPowerUser = false }: { schoolId: n
           <Link href="/leaderboards" className="btn btn-secondary">🏆 Leaderboards</Link>
           <Link href="/dashboard/award-points" className="btn btn-secondary">⭐ Award Points</Link>
           <Link href="/dashboard/campaigns" className="btn btn-secondary">🎯 Challenges</Link>
+          {isPowerUser && <Link href="/dashboard/golden-bulldog/report" className="btn btn-secondary">🐾 Golden Bulldog Report</Link>}
           {isPowerUser && <Link href="/house-points" className="btn btn-primary">🏠 House Points</Link>}
         </div>
       </div>
