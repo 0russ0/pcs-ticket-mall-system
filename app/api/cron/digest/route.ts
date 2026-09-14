@@ -30,7 +30,7 @@ export async function GET(req: Request) {
     const since = new Date(Date.now() - 8 * 60 * 60 * 1000);
     const familyEmailsEnabled = (await getSetting(school.id, "family_golden_bulldog_emails_enabled")) === "true";
 
-    const [newOrders, outstanding, pendingProposals, cancellations, goldenBulldogs] = await Promise.all([
+    const [newOrders, outstanding, pendingProposals, cancellations, goldenBulldogs, walkUpSales] = await Promise.all([
       prisma.order.findMany({
         where: { schoolId: school.id, status: "pending", submittedAt: { gte: since } },
         include: {
@@ -68,9 +68,18 @@ export async function GET(req: Request) {
         },
         orderBy: { createdAt: "desc" },
       }),
+      prisma.order.findMany({
+        where: { schoolId: school.id, createdByStaffId: { not: null }, completedAt: { gte: since } },
+        include: {
+          student: { select: { firstName: true, lastName: true, grade: true, homeroom: true } },
+          items: { include: { product: { select: { name: true } } } },
+          createdByStaff: { select: { firstName: true, lastName: true, googleEmail: true } },
+        },
+        orderBy: { completedAt: "desc" },
+      }),
     ]);
 
-    if (newOrders.length === 0 && outstanding.length === 0 && pendingProposals.length === 0 && cancellations.length === 0 && goldenBulldogs.length === 0) {
+    if (newOrders.length === 0 && outstanding.length === 0 && pendingProposals.length === 0 && cancellations.length === 0 && goldenBulldogs.length === 0 && walkUpSales.length === 0) {
       results.push({ school: school.name, sent: 0, skipped: true });
       continue;
     }
@@ -84,15 +93,17 @@ export async function GET(req: Request) {
       : [];
     const guardianCountByStudent = new Map(guardianCounts.map((g) => [g.studentId, g._count._all]));
 
-    const html = buildEmailHtml(school.name, newOrders, outstanding, pendingProposals, cancellations, goldenBulldogs, familyEmailsEnabled, guardianCountByStudent);
+    const html = buildEmailHtml(school.name, newOrders, outstanding, pendingProposals, cancellations, goldenBulldogs, walkUpSales, familyEmailsEnabled, guardianCountByStudent);
     const newCount = newOrders.length;
     const propCount = pendingProposals.length;
     const cancelCount = cancellations.length;
     const gbCount = goldenBulldogs.length;
+    const walkUpCount = walkUpSales.length;
     const parts = [
       newCount > 0 ? `${newCount} new order${newCount !== 1 ? "s" : ""}` : null,
       propCount > 0 ? `${propCount} store proposal${propCount !== 1 ? "s" : ""}` : null,
       gbCount > 0 ? `${gbCount} golden bulldog${gbCount !== 1 ? "s" : ""}` : null,
+      walkUpCount > 0 ? `${walkUpCount} in-person sale${walkUpCount !== 1 ? "s" : ""}` : null,
       cancelCount > 0 ? `${cancelCount} cancellation${cancelCount !== 1 ? "s" : ""}` : null,
     ].filter(Boolean);
     const subject = parts.length > 0
@@ -240,6 +251,34 @@ function goldenBulldogRow(g: GoldenBulldogWithDetails, familyEmailsEnabled: bool
     </tr>`;
 }
 
+type WalkUpOrder = {
+  id: number;
+  completedAt: Date | null;
+  totalPoints: number;
+  student: { firstName: string; lastName: string; grade: string; homeroom: string };
+  items: { quantity: number; pointsPerItem: number; product: { name: string } }[];
+  createdByStaff: { firstName: string | null; lastName: string | null; googleEmail: string } | null;
+};
+
+function walkUpRow(o: WalkUpOrder) {
+  const items = o.items.map((i) => `${i.quantity}× ${i.product.name}`).join(", ");
+  const completed = o.completedAt?.toLocaleDateString("en-US", {
+    month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZone: "America/New_York",
+  }) ?? "";
+  const staff = o.createdByStaff
+    ? (`${o.createdByStaff.firstName ?? ""} ${o.createdByStaff.lastName ?? ""}`.trim() || o.createdByStaff.googleEmail)
+    : "Unknown";
+  return `
+    <tr>
+      <td style="padding:10px 12px;border-bottom:1px solid #e5e7eb;">${o.student.firstName} ${o.student.lastName}</td>
+      <td style="padding:10px 12px;border-bottom:1px solid #e5e7eb;">Gr ${o.student.grade} · ${o.student.homeroom}</td>
+      <td style="padding:10px 12px;border-bottom:1px solid #e5e7eb;">${items}</td>
+      <td style="padding:10px 12px;border-bottom:1px solid #e5e7eb;text-align:right;">${o.totalPoints} pts</td>
+      <td style="padding:10px 12px;border-bottom:1px solid #e5e7eb;">${staff}</td>
+      <td style="padding:10px 12px;border-bottom:1px solid #e5e7eb;color:#6b7280;font-size:12px;">${completed}</td>
+    </tr>`;
+}
+
 function buildEmailHtml(
   schoolName: string,
   newOrders: OrderWithDetails[],
@@ -247,6 +286,7 @@ function buildEmailHtml(
   proposals: ProposalWithProposer[],
   cancellations: CancelledOrder[],
   goldenBulldogs: GoldenBulldogWithDetails[],
+  walkUpSales: WalkUpOrder[],
   familyEmailsEnabled: boolean,
   guardianCountByStudent: Map<number, number>
 ) {
@@ -313,6 +353,22 @@ function buildEmailHtml(
     </table>
   ` : "";
 
+  const walkUpSection = walkUpSales.length > 0 ? `
+    <h2 style="color:#059669;font-size:18px;margin:32px 0 8px;">🛒 In-Person Sales (${walkUpSales.length})</h2>
+    <p style="font-size:13px;color:#6b7280;margin:0 0 8px;">Rung up directly by an admin — already completed, points and inventory already deducted.</p>
+    <table style="width:100%;border-collapse:collapse;font-size:14px;">
+      <thead><tr>
+        <th style="${thStyle}">Student</th>
+        <th style="${thStyle}">Grade / Homeroom</th>
+        <th style="${thStyle}">Items</th>
+        <th style="${thStyle};text-align:right;">Points</th>
+        <th style="${thStyle}">Rung Up By</th>
+        <th style="${thStyle}">Completed</th>
+      </tr></thead>
+      <tbody>${walkUpSales.map(walkUpRow).join("")}</tbody>
+    </table>
+  ` : "";
+
   const cancellationsSection = cancellations.length > 0 ? `
     <h2 style="color:#dc2626;font-size:18px;margin:32px 0 8px;">🔔 Cancelled by Students (${cancellations.length})</h2>
     <p style="font-size:13px;color:#6b7280;margin:0 0 8px;">Points were refunded and inventory restocked automatically.</p>
@@ -343,6 +399,7 @@ function buildEmailHtml(
     ${newSection}
     ${outstandingSection}
     ${goldenBulldogSection}
+    ${walkUpSection}
     ${cancellationsSection}
   </div>
   <hr style="margin:32px 0;border:none;border-top:1px solid #e5e7eb;">

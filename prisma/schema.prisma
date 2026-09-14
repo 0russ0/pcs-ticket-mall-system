@@ -99,6 +99,7 @@ model Staff {
   pointAwards     PointAward[]
   approvedOrders  Order[] @relation("ApprovedBy")
   completedOrders Order[] @relation("CompletedBy")
+  createdOrders   Order[] @relation("OrderCreatedBy")
   houseBonuses    HouseBonus[]
   groupBonuses    GroupBonus[]
   classes           Class[]
@@ -236,11 +237,15 @@ model Order {
   cancelledAt     DateTime? @map("cancelled_at")
   cancelledBySelf Boolean   @default(false) @map("cancelled_by_self")
   cancelAcknowledgedAt DateTime? @map("cancel_acknowledged_at")
+  // Set only for an admin-rung-up in-person sale (walk-up order) — null for
+  // every order a student placed themselves through the store/cart.
+  createdByStaffId Int?    @map("created_by_staff_id")
 
   school        School      @relation(fields: [schoolId], references: [id])
   student       Student     @relation(fields: [studentId], references: [id])
   approvedStaff Staff?      @relation("ApprovedBy", fields: [approvedBy], references: [id])
   completedStaff Staff?     @relation("CompletedBy", fields: [completedBy], references: [id])
+  createdByStaff Staff?     @relation("OrderCreatedBy", fields: [createdByStaffId], references: [id])
   items         OrderItem[]
 
   @@map("orders")

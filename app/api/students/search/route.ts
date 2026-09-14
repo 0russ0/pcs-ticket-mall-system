@@ -25,7 +25,7 @@ export async function GET(req: Request) {
         ],
       })),
     },
-    select: { id: true, firstName: true, lastName: true, grade: true, homeroom: true },
+    select: { id: true, firstName: true, lastName: true, grade: true, homeroom: true, totalPoints: true },
     orderBy: [{ lastName: "asc" }, { firstName: "asc" }],
     take: 10,
   });

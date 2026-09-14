@@ -1,6 +1,7 @@
 import { auth } from "@/auth";
 import { redirect } from "next/navigation";
 import { prisma } from "@/lib/prisma";
+import Link from "next/link";
 import OrderActions from "./OrderActions";
 import ProposalActions from "./ProposalActions";
 import PendingApprovalsSection from "./PendingApprovalsSection";
@@ -74,7 +75,12 @@ export default async function AdminOrdersPage() {
 
   return (
     <div className="space-y-8">
-      <h1 className="text-2xl font-bold">Approvals</h1>
+      <div className="flex items-center justify-between flex-wrap gap-2">
+        <h1 className="text-2xl font-bold">Approvals</h1>
+        {isAdmin && (
+          <Link href="/admin/orders/walk-up" className="btn btn-primary">🛒 In-Person Sale</Link>
+        )}
+      </div>
 
       {/* Pending store item proposals — admin only */}
       {isAdmin && (

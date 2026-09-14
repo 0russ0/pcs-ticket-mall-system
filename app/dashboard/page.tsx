@@ -298,6 +298,7 @@ async function AdminDashboard({ schoolId }: { schoolId: number }) {
         <div className="card space-y-2">
           <h2 className="text-lg font-bold mb-2">Quick Links</h2>
           <Link href="/admin/orders" className="btn btn-secondary w-full">Approvals Queue</Link>
+          <Link href="/admin/orders/walk-up" className="btn btn-secondary w-full">🛒 In-Person Sale</Link>
           <Link href="/admin/products" className="btn btn-secondary w-full">Manage Store</Link>
           <Link href="/admin/students" className="btn btn-secondary w-full">Manage Students</Link>
           <Link href="/admin/staff" className="btn btn-secondary w-full">Manage Staff</Link>
