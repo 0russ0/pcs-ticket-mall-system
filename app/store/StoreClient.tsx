@@ -106,6 +106,7 @@ export default function StoreClient({ role, studentPoints, userGrade, userHomero
   const [search, setSearch] = useState("");
   const { addItem, count, total } = useCart();
   const [added, setAdded] = useState<number | null>(null);
+  const [wishlistIds, setWishlistIds] = useState<Set<number>>(new Set());
 
   const isTeacher = role === "teacher" || role === "power_user";
   const isAdmin = role === "admin";
@@ -114,6 +115,32 @@ export default function StoreClient({ role, studentPoints, userGrade, userHomero
   useEffect(() => {
     fetch("/api/products").then((r) => r.json()).then(setProducts);
   }, []);
+
+  useEffect(() => {
+    if (!canBuy) return;
+    fetch("/api/wishlist")
+      .then((r) => r.json())
+      .then((items: { productId: number }[]) => setWishlistIds(new Set(items.map((i) => i.productId))));
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  async function toggleWishlist(p: Product) {
+    const wishlisted = wishlistIds.has(p.id);
+    setWishlistIds((prev) => {
+      const next = new Set(prev);
+      if (wishlisted) next.delete(p.id); else next.add(p.id);
+      return next;
+    });
+    if (wishlisted) {
+      await fetch(`/api/wishlist/${p.id}`, { method: "DELETE" });
+    } else {
+      await fetch("/api/wishlist", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ product_id: p.id }),
+      });
+    }
+  }
 
   const forYouCount = useMemo(
     () => products.filter((p) => isTargeted(p.audienceFilter, userGrade, userHomeroom, userTeam)).length,
@@ -200,6 +227,11 @@ export default function StoreClient({ role, studentPoints, userGrade, userHomero
             </Link>
           )}
           {canBuy && (
+            <Link href="/store/wishlist" className="btn btn-secondary">
+              ❤️ Wish List {wishlistIds.size > 0 && `(${wishlistIds.size})`}
+            </Link>
+          )}
+          {canBuy && (
             <Link href="/store/cart" className="btn btn-primary">
               🛒 Cart {count > 0 && `(${count})`}
             </Link>
@@ -274,6 +306,8 @@ export default function StoreClient({ role, studentPoints, userGrade, userHomero
                 isStaffView={isTeacher || isAdmin}
                 added={added === p.id}
                 onAdd={() => handleAdd(p)}
+                wishlisted={wishlistIds.has(p.id)}
+                onToggleWishlist={() => toggleWishlist(p)}
                 highlight
               />
             ))}
@@ -291,6 +325,8 @@ export default function StoreClient({ role, studentPoints, userGrade, userHomero
             isStaffView={isTeacher || isAdmin}
             added={added === p.id}
             onAdd={() => handleAdd(p)}
+            wishlisted={wishlistIds.has(p.id)}
+            onToggleWishlist={() => toggleWishlist(p)}
           />
         ))}
       </div>
@@ -326,6 +362,8 @@ function ProductCard({
   isStaffView,
   added,
   onAdd,
+  wishlisted,
+  onToggleWishlist,
   highlight,
 }: {
   product: Product;
@@ -333,12 +371,23 @@ function ProductCard({
   isStaffView: boolean;
   added: boolean;
   onAdd: () => void;
+  wishlisted?: boolean;
+  onToggleWishlist?: () => void;
   highlight?: boolean;
 }) {
   const outOfStock = p.inventoryLimit !== null && (p.inventoryAvailable ?? 0) <= 0;
   const exclusive = audienceSummary(p.audienceFilter);
   return (
-    <div className={`card flex flex-col p-3 ${highlight ? "ring-2 ring-amber-400" : ""}`}>
+    <div className={`card flex flex-col p-3 relative ${highlight ? "ring-2 ring-amber-400" : ""}`}>
+      {canBuy && onToggleWishlist && (
+        <button
+          onClick={onToggleWishlist}
+          className="absolute top-2 right-2 z-10 w-8 h-8 rounded-full bg-white/90 shadow flex items-center justify-center text-lg hover:scale-110 transition-transform"
+          title={wishlisted ? "Remove from Wish List" : "Add to Wish List"}
+        >
+          {wishlisted ? "❤️" : "🤍"}
+        </button>
+      )}
       <div className="w-full aspect-square bg-gray-100 rounded-lg mb-2 flex items-center justify-center overflow-hidden">
         {p.imageUrl ? (
           // eslint-disable-next-line @next/next/no-img-element

@@ -97,6 +97,10 @@ async function StudentDashboard({ schoolId, studentId }: { schoolId: number; stu
           <div className="text-2xl mb-1">🏠</div>
           <div className="font-semibold">My Team</div>
         </Link>
+        <Link href="/store/wishlist" className="card text-center hover:shadow-md">
+          <div className="text-2xl mb-1">❤️</div>
+          <div className="font-semibold">Wish List</div>
+        </Link>
       </div>
 
       <div className="card">
