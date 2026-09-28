@@ -58,6 +58,7 @@ export async function GET(req: Request) {
   const { searchParams } = new URL(req.url);
   const schoolId = session.user.schoolId;
   const since = searchParams.get("since");
+  const until = searchParams.get("until");
 
   // Students may only ever see their own awards — ignore any requested studentId
   // and force self-scoping regardless of what the client sends.
@@ -69,7 +70,9 @@ export async function GET(req: Request) {
     where: {
       schoolId,
       ...(studentId ? { studentId } : {}),
-      ...(since ? { observedDate: { gte: new Date(since) } } : {}),
+      ...(since || until
+        ? { observedDate: { ...(since ? { gte: new Date(since) } : {}), ...(until ? { lte: new Date(until) } : {}) } }
+        : {}),
     },
     include: {
       category: { select: { name: true } },

@@ -19,7 +19,7 @@ type Award = {
   studentId: number;
 };
 
-type Period = "week" | "month" | "all";
+type Period = "week" | "month" | "all" | "custom";
 
 function getSince(period: Period): string | null {
   const now = new Date();
@@ -37,10 +37,19 @@ function getSince(period: Period): string | null {
   return null;
 }
 
+// Local date components (not toISOString, which is UTC and can land on the
+// wrong calendar day in the evening Eastern) — matches the convention used
+// for observedDate elsewhere (e.g. GoldenBulldogModal's date default).
+function todayLocal(): string {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+}
+
 const PERIOD_LABELS: Record<Period, string> = {
   week: "This Week",
   month: "This Month",
   all: "All Time",
+  custom: "Custom Range",
 };
 
 const ALL_GRADES = ["K", "1", "2", "3", "4", "5", "6", "7", "8"];
@@ -52,6 +61,15 @@ export default function GoldenBulldogPageClient({ role }: { role: string }) {
   const [awards, setAwards] = useState<Award[] | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
 
+  // Custom date range — defaults to the last 7 days so switching to "Custom
+  // Range" shows something immediately rather than an empty picker.
+  const [customStart, setCustomStart] = useState(() => {
+    const d = new Date();
+    d.setDate(d.getDate() - 7);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  });
+  const [customEnd, setCustomEnd] = useState(todayLocal);
+
   // Filter state shared between wheel and Recent Awards — multi-select so an
   // admin can e.g. combine grades 2, 3, and 4 into one drawing.
   const [filterGrades, setFilterGrades] = useState<string[]>([]);
@@ -59,11 +77,19 @@ export default function GoldenBulldogPageClient({ role }: { role: string }) {
   const [filterTeams, setFilterTeams] = useState<string[]>([]);
 
   useEffect(() => {
+    if (period === "custom" && (!customStart || !customEnd)) return;
     setAwards(null);
-    const since = getSince(period);
-    const url = since ? `/api/golden-bulldog?since=${since}` : `/api/golden-bulldog`;
-    fetch(url).then((r) => r.json()).then(setAwards);
-  }, [period, refreshKey]);
+    const params = new URLSearchParams();
+    if (period === "custom") {
+      params.set("since", customStart);
+      params.set("until", customEnd);
+    } else {
+      const since = getSince(period);
+      if (since) params.set("since", since);
+    }
+    const qs = params.toString();
+    fetch(`/api/golden-bulldog${qs ? `?${qs}` : ""}`).then((r) => r.json()).then(setAwards);
+  }, [period, refreshKey, customStart, customEnd]);
 
   // Unique values for filter dropdowns
   const filterOptions = useMemo(() => {
@@ -136,7 +162,7 @@ export default function GoldenBulldogPageClient({ role }: { role: string }) {
           <div className="space-y-2">
             <div className="flex flex-wrap gap-2 items-center">
               <span className="text-xs font-medium text-gray-500 w-14">Period:</span>
-              {(["week", "month", "all"] as Period[]).map((p) => (
+              {(["week", "month", "all", "custom"] as Period[]).map((p) => (
                 <button
                   key={p}
                   onClick={() => setPeriod(p)}
@@ -148,6 +174,27 @@ export default function GoldenBulldogPageClient({ role }: { role: string }) {
                 </button>
               ))}
             </div>
+
+            {period === "custom" && (
+              <div className="flex flex-wrap gap-2 items-center pl-16">
+                <input
+                  type="date"
+                  value={customStart}
+                  max={customEnd}
+                  onChange={(e) => setCustomStart(e.target.value)}
+                  className="input text-sm py-1.5"
+                />
+                <span className="text-gray-400 text-sm">to</span>
+                <input
+                  type="date"
+                  value={customEnd}
+                  min={customStart}
+                  max={todayLocal()}
+                  onChange={(e) => setCustomEnd(e.target.value)}
+                  className="input text-sm py-1.5"
+                />
+              </div>
+            )}
 
             {awards && awards.length > 0 && (
               <div className="flex flex-wrap gap-2 items-center">
@@ -221,7 +268,7 @@ export default function GoldenBulldogPageClient({ role }: { role: string }) {
             </h2>
             {role === "admin" && (
               <div className="flex gap-2">
-                {(["week", "month", "all"] as Period[]).map((p) => (
+                {(["week", "month", "all", "custom"] as Period[]).map((p) => (
                   <button
                     key={p}
                     onClick={() => setPeriod(p)}
@@ -299,7 +346,7 @@ export default function GoldenBulldogPageClient({ role }: { role: string }) {
         <DrawingWheel
           entries={wheelEntries}
           periodLabel={[
-            PERIOD_LABELS[period],
+            period === "custom" ? `${customStart} to ${customEnd}` : PERIOD_LABELS[period],
             filterTeams.length > 0 ? filterTeams.join(", ") : null,
             filterGrades.length > 0 ? `Grade${filterGrades.length > 1 ? "s" : ""} ${filterGrades.join(", ")}` : null,
             filterHomerooms.length > 0 ? filterHomerooms.join(", ") : null,
