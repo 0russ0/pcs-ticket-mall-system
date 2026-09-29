@@ -53,6 +53,8 @@ model School {
   classGroups      ClassGroup[]
   goldenBulldogs   GoldenBulldog[]
   campaigns        Campaign[]
+  pointDeductionPermissions PointDeductionPermission[]
+  pointDeductions           PointDeduction[]
 
   @@map("schools")
 }
@@ -81,6 +83,7 @@ model Student {
   campaignAwards CampaignAward[]
   guardians   StudentGuardian[]
   wishlistItems  WishlistItem[]
+  pointDeductions PointDeduction[]
 
   @@unique([schoolId, externalId])
   @@index([schoolId, totalPoints])
@@ -109,6 +112,8 @@ model Staff {
   campaignAwards    CampaignAward[]
   createdCampaigns  Campaign[] @relation("CampaignCreator")
   createdClassGroups ClassGroup[] @relation("ClassGroupCreator")
+  pointDeductionGrant PointDeductionPermission?
+  pointDeductionsMade PointDeduction[]
 
   @@map("staff")
 }
@@ -212,6 +217,44 @@ model PointAward {
 
   @@index([studentId])
   @@map("point_awards")
+}
+
+// A points deduction rung up by a teacher's own in-classroom "shop" — outside
+// the official Store/Order flow entirely. Only affects the student's
+// spendable balance (totalPoints), never lifetimePoints, same as a real
+// order — lifetimePoints (what leaderboards rank on) never decreases.
+model PointDeduction {
+  id        Int      @id @default(autoincrement())
+  schoolId  Int      @map("school_id")
+  studentId Int      @map("student_id")
+  staffId   Int      @map("staff_id")
+  points    Int
+  reason    String?
+  createdAt DateTime @default(now()) @map("created_at")
+
+  school  School  @relation(fields: [schoolId], references: [id])
+  student Student @relation(fields: [studentId], references: [id])
+  staff   Staff   @relation(fields: [staffId], references: [id])
+
+  @@index([studentId])
+  @@map("point_deductions")
+}
+
+// Admin-managed allowlist of teachers permitted to deduct points from their
+// own students (via PointDeduction). Mirrors DigestRecipient's shape/UX —
+// admins add/remove by email on the Settings page — but is tied to an actual
+// Staff row since the deduction endpoint needs a staffId to scope "their own
+// students" through Class enrollment.
+model PointDeductionPermission {
+  id        Int      @id @default(autoincrement())
+  schoolId  Int      @map("school_id")
+  staffId   Int      @unique @map("staff_id")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  school School @relation(fields: [schoolId], references: [id])
+  staff  Staff  @relation(fields: [staffId], references: [id])
+
+  @@map("point_deduction_permissions")
 }
 
 model Product {

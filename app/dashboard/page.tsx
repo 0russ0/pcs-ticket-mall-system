@@ -161,6 +161,10 @@ async function TeacherDashboard({ schoolId, isPowerUser = false }: { schoolId: n
   const staffId = session?.user?.staffId;
   const teamSummaries = isPowerUser ? await getTeamSummaries(schoolId) : null;
 
+  const canDeduct = staffId
+    ? (await prisma.pointDeductionPermission.findUnique({ where: { staffId } })) !== null
+    : false;
+
   // Check if this teacher has any classes assigned via enrollment import
   const assignedClasses = staffId
     ? await prisma.class.findMany({
@@ -238,7 +242,7 @@ async function TeacherDashboard({ schoolId, isPowerUser = false }: { schoolId: n
           + New Class
         </Link>
       </div>
-      <TeacherRoster rosterItems={rosterItems} />
+      <TeacherRoster rosterItems={rosterItems} canDeduct={canDeduct} />
     </div>
   );
 }

@@ -5,6 +5,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { TEAM_COLORS } from "@/lib/leaderboard";
 import GoldenBulldogModal from "@/components/GoldenBulldogModal";
+import DeductPointsModal from "@/components/DeductPointsModal";
 
 type Student = {
   id: number;
@@ -21,13 +22,14 @@ type FeedbackState = { [studentId: number]: { type: "points" | "house"; value?: 
 
 const STORAGE_KEY = "teacher_roster_last_selected";
 
-export default function TeacherRoster({ rosterItems }: { rosterItems: RosterItem[] }) {
+export default function TeacherRoster({ rosterItems, canDeduct = false }: { rosterItems: RosterItem[]; canDeduct?: boolean }) {
   const [selected, setSelected] = useState<RosterItem | null>(null);
   const [students, setStudents] = useState<Student[]>([]);
   const [loading, setLoading] = useState(false);
   const [feedback, setFeedback] = useState<FeedbackState>({});
   const [pointTotals, setPointTotals] = useState<{ [id: number]: number }>({});
   const [bulldogStudent, setBulldogStudent] = useState<Student | null>(null);
+  const [deductStudent, setDeductStudent] = useState<Student | null>(null);
   // Guards against rapid/stuck taps firing duplicate awards for the same student
   // (a real incident: 132 stacked +3 clicks landed in ~30s from one touch glitch).
   const [busyIds, setBusyIds] = useState<Set<number>>(new Set());
@@ -219,6 +221,16 @@ export default function TeacherRoster({ rosterItems }: { rosterItems: RosterItem
                   >
                     <Image src="/golden-bulldog.png" alt="Golden Bulldog" width={44} height={44} />
                   </button>
+                  {canDeduct && selected?.type === "class" && (
+                    <button
+                      onClick={() => setDeductStudent({ ...student, totalPoints: pointTotals[student.id] ?? student.totalPoints })}
+                      disabled={busy}
+                      className="h-16 px-4 rounded-xl bg-red-50 border-2 border-red-300 text-red-700 font-bold text-sm hover:border-red-500 active:scale-95 transition-transform disabled:opacity-50 disabled:pointer-events-none"
+                      title="Deduct points (classroom shop)"
+                    >
+                      ➖
+                    </button>
+                  )}
                 </div>
               </div>
             );
@@ -234,6 +246,14 @@ export default function TeacherRoster({ rosterItems }: { rosterItems: RosterItem
         <GoldenBulldogModal
           prefillStudent={bulldogStudent}
           onClose={() => setBulldogStudent(null)}
+        />
+      )}
+
+      {deductStudent && (
+        <DeductPointsModal
+          student={deductStudent}
+          onClose={() => setDeductStudent(null)}
+          onSuccess={(newTotal) => setPointTotals((prev) => ({ ...prev, [deductStudent.id]: newTotal }))}
         />
       )}
     </div>
