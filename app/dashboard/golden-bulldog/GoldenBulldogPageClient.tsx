@@ -139,7 +139,7 @@ export default function GoldenBulldogPageClient({ role }: { role: string }) {
           <p className="text-gray-500 text-sm">Recognize a student for exceptional behavior</p>
         </div>
         {role === "power_user" && (
-          <Link href="/dashboard/golden-bulldog/report" className="text-sm text-blue-600 hover:underline font-medium whitespace-nowrap">
+          <Link href="/dashboard/reports?tab=bulldogs" className="text-sm text-blue-600 hover:underline font-medium whitespace-nowrap">
             📊 Full Report
           </Link>
         )}

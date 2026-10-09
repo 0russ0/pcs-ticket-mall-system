@@ -28,6 +28,7 @@ const POWER_USER_LINKS: NavItem[] = [
   { href: "/dashboard/golden-bulldog", label: "Golden Bulldog" },
   { href: "/store", label: "Store" },
   { href: "/leaderboards", label: "Leaderboards" },
+  { href: "/dashboard/reports", label: "Reports" },
 ];
 
 const ADMIN_LINKS: NavItem[] = [
