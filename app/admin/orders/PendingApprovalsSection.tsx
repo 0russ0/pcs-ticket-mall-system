@@ -13,12 +13,16 @@ type PendingOrder = {
 
 type Mode = "all" | "grade" | "homeroom";
 
+const ALL_GRADES = ["K", "1", "2", "3", "4", "5", "6", "7", "8"];
+
 export default function PendingApprovalsSection({ orders }: { orders: PendingOrder[] }) {
   const [mode, setMode] = useState<Mode>("all");
   const [selectedGrades, setSelectedGrades] = useState<string[]>([]);
   const [selectedHomerooms, setSelectedHomerooms] = useState<string[]>([]);
 
-  const grades = useMemo(() => [...new Set(orders.map((o) => o.student.grade))].sort((a, b) => a.localeCompare(b, undefined, { numeric: true })), [orders]);
+  // Always offer every grade — deriving the list from pending orders hid any
+  // grade (e.g. 8) that had no pending order at that moment.
+  const grades = useMemo(() => [...new Set([...ALL_GRADES, ...orders.map((o) => o.student.grade)])].sort((a, b) => ALL_GRADES.indexOf(a) - ALL_GRADES.indexOf(b) || a.localeCompare(b, undefined, { numeric: true })), [orders]);
   const homerooms = useMemo(() => [...new Set(orders.map((o) => o.student.homeroom))].sort(), [orders]);
 
   const visible = useMemo(() => {
