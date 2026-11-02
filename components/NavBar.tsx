@@ -47,6 +47,7 @@ const ADMIN_LINKS: NavItem[] = [
     label: "Store",
     children: [
       { href: "/admin/orders", label: "Orders & Approvals" },
+      { href: "/admin/orders/history", label: "Student History" },
       { href: "/admin/products", label: "Manage Products" },
     ],
   },

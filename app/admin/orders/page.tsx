@@ -78,7 +78,10 @@ export default async function AdminOrdersPage() {
       <div className="flex items-center justify-between flex-wrap gap-2">
         <h1 className="text-2xl font-bold">Approvals</h1>
         {isAdmin && (
-          <Link href="/admin/orders/walk-up" className="btn btn-primary">🛒 In-Person Sale</Link>
+          <div className="flex items-center gap-2">
+            <Link href="/admin/orders/history" className="btn btn-secondary">🔎 Student History</Link>
+            <Link href="/admin/orders/walk-up" className="btn btn-primary">🛒 In-Person Sale</Link>
+          </div>
         )}
       </div>
 
