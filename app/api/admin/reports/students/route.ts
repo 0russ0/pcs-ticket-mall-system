@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { auth } from "@/auth";
 import { prisma } from "@/lib/prisma";
+import { reportDateRange } from "@/lib/reportDateRange";
 
 export async function GET(req: Request) {
   const session = await auth();
@@ -8,8 +9,7 @@ export async function GET(req: Request) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
   const schoolId = session.user.schoolId!;
-  const { searchParams } = new URL(req.url);
-  const since = searchParams.get("since");
+  const range = reportDateRange(req);
 
   const [students, pointAwards, goldenBulldogs, orders] = await Promise.all([
     prisma.student.findMany({
@@ -18,7 +18,7 @@ export async function GET(req: Request) {
     }),
     prisma.pointAward.groupBy({
       by: ["studentId"],
-      where: { schoolId, ...(since ? { createdAt: { gte: new Date(since) } } : {}) },
+      where: { schoolId, ...(range ? { createdAt: range } : {}) },
       _sum: { points: true },
       _count: { id: true },
     }),

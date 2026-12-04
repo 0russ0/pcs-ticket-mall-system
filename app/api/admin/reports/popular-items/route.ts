@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { auth } from "@/auth";
 import { prisma } from "@/lib/prisma";
+import { reportDateRange } from "@/lib/reportDateRange";
 
 export async function GET(req: Request) {
   const session = await auth();
@@ -8,8 +9,7 @@ export async function GET(req: Request) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
   const schoolId = session.user.schoolId!;
-  const { searchParams } = new URL(req.url);
-  const since = searchParams.get("since");
+  const range = reportDateRange(req);
 
   // "Purchased" = picked up (order status completed), since that's when points
   // are actually deducted from the student's balance.
@@ -18,7 +18,7 @@ export async function GET(req: Request) {
       product: { schoolId },
       order: {
         status: "completed",
-        ...(since ? { completedAt: { gte: new Date(since) } } : {}),
+        ...(range ? { completedAt: range } : {}),
       },
     },
     select: {

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { auth } from "@/auth";
 import { prisma } from "@/lib/prisma";
+import { reportDateRange } from "@/lib/reportDateRange";
 
 export async function GET(req: Request) {
   const session = await auth();
@@ -8,10 +9,8 @@ export async function GET(req: Request) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
   const schoolId = session.user.schoolId!;
-  const { searchParams } = new URL(req.url);
-  const since = searchParams.get("since");
-  const dateFilter = since ? { createdAt: { gte: new Date(since) } } : {};
-  const gbDateFilter = since ? { createdAt: { gte: new Date(since) } } : {};
+  const range = reportDateRange(req);
+  const dateFilter = range ? { createdAt: range } : {};
 
   const [staff, pointAwards, goldenBulldogs, houseBonuses] = await Promise.all([
     prisma.staff.findMany({ where: { schoolId }, orderBy: { lastName: "asc" } }),
@@ -20,11 +19,11 @@ export async function GET(req: Request) {
       include: { category: { select: { name: true } } },
     }),
     prisma.goldenBulldog.findMany({
-      where: { schoolId, ...gbDateFilter },
+      where: { schoolId, ...dateFilter },
       select: { staffId: true },
     }),
     prisma.houseBonus.findMany({
-      where: { schoolId, ...(since ? { createdAt: { gte: new Date(since) } } : {}) },
+      where: { schoolId, ...dateFilter },
       select: { staffId: true, points: true },
     }),
   ]);

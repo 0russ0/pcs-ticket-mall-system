@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useCallback, useMemo } from "react";
+import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 
 // ── CSV utility ──────────────────────────────────────────────────────────────
 function escapeCell(val: unknown): string {
@@ -29,6 +29,7 @@ const PERIODS = [
   { value: "semester",label: "This Semester" },
   { value: "year",    label: "This Year" },
   { value: "all",     label: "All Time" },
+  { value: "custom",  label: "Custom Range" },
 ];
 
 function getSince(period: string): string | null {
@@ -38,6 +39,15 @@ function getSince(period: string): string | null {
   if (period === "semester") { const d = new Date(now); d.setMonth(d.getMonth() - 6); return d.toISOString(); }
   if (period === "year")     return new Date(now.getFullYear(), 0, 1).toISOString();
   return null;
+}
+
+// "YYYY-MM-DD" in the browser's local time, the format <input type="date"> uses.
+function toDayString(d: Date): string {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+function formatDay(day: string): string {
+  const [y, m, d] = day.split("-").map(Number);
+  return `${m}/${d}/${y}`;
 }
 
 // ── Types ─────────────────────────────────────────────────────────────────────
@@ -93,6 +103,8 @@ function Th({ label, col, sort, onSort }: { label: string; col: string; sort: [s
 export default function ReportsClient() {
   const [tab, setTab] = useState<Tab>("students");
   const [period, setPeriod] = useState("month");
+  const [customFrom, setCustomFrom] = useState("");
+  const [customTo, setCustomTo] = useState("");
   const [loading, setLoading] = useState(false);
 
   const [studentData, setStudentData] = useState<StudentRow[]>([]);
@@ -110,34 +122,74 @@ export default function ReportsClient() {
   // rapid flicker on the "week"/"semester" periods, whose since-date keeps the
   // current time-of-day instead of snapping to a fixed boundary like month/year/all do).
   const since = useMemo(() => getSince(period), [period]);
-  const sinceParam = since ? `?since=${encodeURIComponent(since)}` : "";
-  const periodLabel = PERIODS.find((p) => p.value === period)?.label ?? period;
+  const isCustom = period === "custom";
+  const rangeInvalid = isCustom && !!customFrom && !!customTo && customFrom > customTo;
+  const periodLabel = !isCustom
+    ? PERIODS.find((p) => p.value === period)?.label ?? period
+    : customFrom && customTo ? `${formatDay(customFrom)} – ${formatDay(customTo)}`
+    : customFrom ? `Since ${formatDay(customFrom)}`
+    : customTo ? `Through ${formatDay(customTo)}`
+    : "All Time";
+  const fileSuffix = isCustom ? `${customFrom || "start"}_to_${customTo || "today"}` : period;
+
+  // Total matching awards on the server, which can exceed the rows it returns.
+  const [awardTotal, setAwardTotal] = useState(0);
+  // Lets a slower, older request be ignored if the dates changed in the meantime.
+  const requestId = useRef(0);
+
+  function selectPeriod(value: string) {
+    if (value === "custom" && !customFrom && !customTo) {
+      const now = new Date();
+      setCustomFrom(toDayString(new Date(now.getFullYear(), now.getMonth(), 1)));
+      setCustomTo(toDayString(now));
+    }
+    setPeriod(value);
+  }
 
   const fetchTab = useCallback(async (t: Tab) => {
+    if (rangeInvalid) return;
+    const params = new URLSearchParams();
+    if (period === "custom") {
+      // Golden Bulldog dates are stored as plain calendar days (UTC midnight);
+      // everything else is a real timestamp, so use local day boundaries.
+      const zone = t === "bulldogs" ? "Z" : "";
+      if (customFrom) params.set("since", new Date(`${customFrom}T00:00:00.000${zone}`).toISOString());
+      if (customTo) params.set("until", new Date(`${customTo}T23:59:59.999${zone}`).toISOString());
+    } else if (since) {
+      params.set("since", since);
+    }
+    const query = params.size ? `?${params}` : "";
+    const id = ++requestId.current;
+    const isStale = () => id !== requestId.current;
+
     setLoading(true);
     try {
       if (t === "students") {
-        const data = await fetch(`/api/admin/reports/students${sinceParam}`).then((r) => r.json());
-        setStudentData(data);
+        const data = await fetch(`/api/admin/reports/students${query}`).then((r) => r.json());
+        if (!isStale()) setStudentData(data);
       } else if (t === "staff") {
-        const data = await fetch(`/api/admin/reports/staff${sinceParam}`).then((r) => r.json());
-        setStaffData(data);
+        const data = await fetch(`/api/admin/reports/staff${query}`).then((r) => r.json());
+        if (!isStale()) setStaffData(data);
       } else if (t === "bulldogs") {
-        const data = await fetch(`/api/admin/reports/bulldogs${sinceParam}`).then((r) => r.json());
-        setBulldogData(data);
+        const data = await fetch(`/api/admin/reports/bulldogs${query}`).then((r) => r.json());
+        if (!isStale()) setBulldogData(data);
       } else if (t === "awards") {
-        const data = await fetch(`/api/admin/reports/awards${sinceParam}`).then((r) => r.json());
-        setAwardData(data);
+        const res = await fetch(`/api/admin/reports/awards${query}`);
+        const data = await res.json();
+        if (!isStale()) {
+          setAwardData(data);
+          setAwardTotal(Number(res.headers.get("X-Total-Count") ?? data.length));
+        }
       } else {
-        const data = await fetch(`/api/admin/reports/popular-items${sinceParam}`).then((r) => r.json());
-        setPopularItemData(data);
+        const data = await fetch(`/api/admin/reports/popular-items${query}`).then((r) => r.json());
+        if (!isStale()) setPopularItemData(data);
       }
     } finally {
-      setLoading(false);
+      if (!isStale()) setLoading(false);
     }
-  }, [sinceParam]);
+  }, [period, since, customFrom, customTo, rangeInvalid]);
 
-  useEffect(() => { fetchTab(tab); }, [tab, period, fetchTab]);
+  useEffect(() => { fetchTab(tab); }, [tab, fetchTab]);
 
   // Drill into one student's full points log — used by the "View Log" link on the
   // Student Totals tab so an admin who spots an abnormally high balance can jump
@@ -175,32 +227,32 @@ export default function ReportsClient() {
   function exportStudents() {
     const headers = ["ID","Last Name","First Name","Grade","Homeroom","House Team","Current Balance","Lifetime Points",`Points (${periodLabel})`,`Awards (${periodLabel})`,"Golden Bulldogs (All Time)","Orders Placed","Points Spent"];
     const rows = studentData.map((r) => [r.id, r.lastName, r.firstName, r.grade, r.homeroom, r.team, r.currentBalance, r.lifetimePoints, r.periodPoints, r.periodAwards, r.goldenBulldogs, r.ordersPlaced, r.pointsSpent]);
-    downloadCSV(`students-report-${period}.csv`, toCSV(headers, rows));
+    downloadCSV(`students-report-${fileSuffix}.csv`, toCSV(headers, rows));
   }
 
   function exportStaff() {
     const cats = staffData.categories;
     const headers = ["Staff Name","Email","Role","Points Given","Award Count","Golden Bulldogs Given","House Bonuses Given","House Bonus Points",...cats];
     const rows = staffData.rows.map((r) => [r.name, r.email, r.role, r.totalPointsGiven, r.awardCount, r.goldenBulldogsGiven, r.houseBonusesGiven, r.houseBonusPointsGiven, ...cats.map((c) => r.byCategory[c] ?? 0)]);
-    downloadCSV(`staff-report-${period}.csv`, toCSV(headers, rows));
+    downloadCSV(`staff-report-${fileSuffix}.csv`, toCSV(headers, rows));
   }
 
   function exportBulldogs() {
     const headers = ["ID","Date","Student","Grade","Homeroom","House Team","Category","Description","Awarded By"];
     const rows = bulldogData.map((r) => [r.id, r.observedDate, r.studentName, r.grade, r.homeroom, r.team, r.category, r.description, r.awardedBy]);
-    downloadCSV(`golden-bulldogs-${period}.csv`, toCSV(headers, rows));
+    downloadCSV(`golden-bulldogs-${fileSuffix}.csv`, toCSV(headers, rows));
   }
 
   function exportAwards() {
     const headers = ["ID","Date","Student","Grade","Homeroom","House Team","Points","Category","Reason","Awarded By"];
     const rows = filteredAwardData.map((r) => [r.id, r.date, r.studentName, r.grade, r.homeroom, r.team, r.points, r.category, r.reason, r.awardedBy]);
-    downloadCSV(`points-log-${period}.csv`, toCSV(headers, rows));
+    downloadCSV(`points-log-${fileSuffix}.csv`, toCSV(headers, rows));
   }
 
   function exportPopularItems() {
     const headers = ["Rank","Item","Category","Units Purchased","Orders","Points Spent"];
     const rows = popularItemData.map((r) => [r.rank, r.name, r.category, r.quantityPurchased, r.ordersCount, r.pointsSpent]);
-    downloadCSV(`popular-items-${period}.csv`, toCSV(headers, rows));
+    downloadCSV(`popular-items-${fileSuffix}.csv`, toCSV(headers, rows));
   }
 
   const exportFn = { students: exportStudents, staff: exportStaff, bulldogs: exportBulldogs, awards: exportAwards, items: exportPopularItems }[tab];
@@ -259,7 +311,7 @@ export default function ReportsClient() {
           {PERIODS.map((p) => (
             <button
               key={p.value}
-              onClick={() => setPeriod(p.value)}
+              onClick={() => selectPeriod(p.value)}
               className={`px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors ${
                 period === p.value ? "bg-gray-800 text-white border-gray-800" : "bg-white text-gray-600 border-gray-300 hover:border-gray-500"
               }`}
@@ -292,7 +344,7 @@ export default function ReportsClient() {
           )}
           <button
             onClick={exportFn}
-            disabled={loading}
+            disabled={loading || rangeInvalid}
             className="flex items-center gap-2 px-4 py-2 rounded-lg bg-green-600 text-white text-sm font-semibold hover:bg-green-700 disabled:opacity-50 transition-colors"
           >
             ⬇ Export CSV
@@ -300,8 +352,35 @@ export default function ReportsClient() {
         </div>
       </div>
 
+      {isCustom && (
+        <div className="flex items-center gap-3 flex-wrap">
+          {([
+            ["From", customFrom, setCustomFrom],
+            ["To", customTo, setCustomTo],
+          ] as const).map(([label, value, setValue]) => (
+            <label key={label} className="flex items-center gap-1.5 text-sm text-gray-600">
+              {label}
+              <input
+                type="date"
+                value={value}
+                onChange={(e) => setValue(e.target.value)}
+                className="text-sm border border-gray-300 rounded-lg px-3 py-1.5 focus:outline-none focus:ring-2 focus:ring-blue-400"
+              />
+            </label>
+          ))}
+          {rangeInvalid && <p className="text-sm text-red-600">The From date is after the To date.</p>}
+        </div>
+      )}
+
+      {tab === "awards" && !loading && !rangeInvalid && awardTotal > awardData.length && (
+        <p className="text-sm text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
+          Showing only the newest {awardData.length.toLocaleString()} of {awardTotal.toLocaleString()} awards in this period.
+          Totals, search, and export cover just those rows. Choose a shorter date range to see the rest.
+        </p>
+      )}
+
       {/* Summary cards */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+      <div className={`grid grid-cols-2 sm:grid-cols-4 gap-3 ${rangeInvalid ? "hidden" : ""}`}>
         {summaryCards.map((c) => (
           <div key={c.label} className="card text-center py-3">
             <p className="text-2xl font-bold text-blue-600">{c.value.toLocaleString()}</p>
@@ -313,7 +392,7 @@ export default function ReportsClient() {
       {loading && <p className="text-center text-gray-400 py-12">Loading…</p>}
 
       {/* ── Student Totals ── */}
-      {!loading && tab === "students" && (
+      {!loading && !rangeInvalid && tab === "students" && (
         <div className="overflow-x-auto rounded-xl border">
           <table className="min-w-full text-sm">
             <thead className="bg-gray-50 border-b">
@@ -363,7 +442,7 @@ export default function ReportsClient() {
       )}
 
       {/* ── Staff Activity ── */}
-      {!loading && tab === "staff" && (
+      {!loading && !rangeInvalid && tab === "staff" && (
         <div className="overflow-x-auto rounded-xl border">
           <table className="min-w-full text-sm">
             <thead className="bg-gray-50 border-b">
@@ -403,7 +482,7 @@ export default function ReportsClient() {
       )}
 
       {/* ── Golden Bulldogs ── */}
-      {!loading && tab === "bulldogs" && (
+      {!loading && !rangeInvalid && tab === "bulldogs" && (
         <div className="overflow-x-auto rounded-xl border">
           <table className="min-w-full text-sm">
             <thead className="bg-gray-50 border-b">
@@ -437,7 +516,7 @@ export default function ReportsClient() {
       )}
 
       {/* ── Points Log ── */}
-      {!loading && tab === "awards" && (
+      {!loading && !rangeInvalid && tab === "awards" && (
         <div className="overflow-x-auto rounded-xl border">
           <table className="min-w-full text-sm">
             <thead className="bg-gray-50 border-b">
@@ -476,7 +555,7 @@ export default function ReportsClient() {
       )}
 
       {/* ── Popular Items ── */}
-      {!loading && tab === "items" && (
+      {!loading && !rangeInvalid && tab === "items" && (
         <div className="overflow-x-auto rounded-xl border">
           <table className="min-w-full text-sm">
             <thead className="bg-gray-50 border-b">
