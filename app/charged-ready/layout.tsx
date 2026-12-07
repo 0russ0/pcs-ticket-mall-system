@@ -1,12 +1,13 @@
 import Link from "next/link";
-import { redirect } from "next/navigation";
+import { notFound } from "next/navigation";
 import { auth } from "@/auth";
 import { hasCrAccess } from "@/lib/charged-ready/config";
 
 // Charged & Ready add-on. Visible to admins and C&R admins only.
 export default async function ChargedReadyLayout({ children }: { children: React.ReactNode }) {
   const session = await auth();
-  if (!(await hasCrAccess(session?.user))) redirect("/dashboard");
+  // Hidden entirely unless the add-on is on for this school and the user has access.
+  if (!(await hasCrAccess(session?.user))) notFound();
   const isAdmin = session?.user?.role === "admin";
 
   return (

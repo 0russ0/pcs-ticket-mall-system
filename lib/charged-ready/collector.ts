@@ -2,11 +2,12 @@
 // Chromebooks from Google and stores it. Idempotent: running it twice stores
 // nothing new the second time. Writes only to cr_ tables.
 import { prisma } from "@/lib/prisma";
-import { CR_SCHOOL_ID, CR_STUDENT_OU_PATH, getCrFlags } from "./config";
-import { getAccessToken, googleConfigured, listBatteryTelemetry, listStudentDevices } from "./google";
+import { schoolsToCollect, type CrSchoolConfig } from "./config";
+import { getAccessToken, googleKeyConfigured, listBatteryTelemetry, listStudentDevices, type DirectoryDevice } from "./google";
 import { nextAssignment, normalizeSamples, proposePairing, readHealth, schoolDateOf, telemetryWindowStart, toDbDate } from "./core";
 
 export type CollectorResult = {
+  schoolId?: number;
   status: "ok" | "partial" | "failed" | "skipped";
   reason?: string;
   runId?: number;
@@ -23,11 +24,23 @@ async function inBatches<T>(items: T[], fn: (chunk: T[]) => Promise<unknown>) {
   for (let i = 0; i < items.length; i += BATCH) await fn(items.slice(i, i + BATCH));
 }
 
-export async function runCollector(opts: { trigger: "github" | "vercel" | "manual"; force?: boolean }): Promise<CollectorResult> {
-  const schoolId = CR_SCHOOL_ID;
-  if (!googleConfigured()) return { status: "skipped", reason: "Google credentials are not configured" };
-  const flags = await getCrFlags(schoolId);
-  if (!flags.collectorEnabled && !opts.force) return { status: "skipped", reason: "Collector is turned off in Charged & Ready settings" };
+/** Scheduled run: every school with the add-on enabled and its collector switched on. */
+export async function runCollectorForAllSchools(trigger: "github" | "vercel"): Promise<CollectorResult[]> {
+  const schools = await schoolsToCollect();
+  const results: CollectorResult[] = [];
+  for (const cfg of schools) results.push(await runCollector(cfg, { trigger }));
+  return results;
+}
+
+/** One school. `cfg` must be that school's enabled config (see getEnabledConfig). */
+export async function runCollector(cfg: CrSchoolConfig, opts: { trigger: "github" | "vercel" | "manual" }): Promise<CollectorResult> {
+  const schoolId = cfg.schoolId;
+  if (!googleKeyConfigured()) return { schoolId, status: "skipped", reason: "Google key is not configured on the server" };
+  const customerId = cfg.googleCustomerId || process.env.GOOGLE_CR_CUSTOMER || "";
+  if (!customerId) return { schoolId, status: "skipped", reason: "No Google customer ID set for this school" };
+  const ouPaths = cfg.studentOuPaths.length ? cfg.studentOuPaths : [];
+  if (!ouPaths.length) return { schoolId, status: "skipped", reason: "No student OU set for this school" };
+  const tz = cfg.timezone || "America/New_York";
 
   const errors: string[] = [];
   const run = await prisma.crCollectorRun.create({ data: { schoolId, trigger: opts.trigger, status: "running" } });
@@ -43,15 +56,17 @@ export async function runCollector(opts: { trigger: "github" | "vercel" | "manua
     });
     const since = telemetryWindowStart(lastGood?.startedAt ?? null);
 
-    const token = await getAccessToken();
-    const directory = (await listStudentDevices(token, CR_STUDENT_OU_PATH)).filter(
-      (d) => d.deviceId && d.serialNumber && d.status !== "DEPROVISIONED"
-    );
+    const token = await getAccessToken(cfg.googleAdminSubject);
+    const byId = new Map<string, DirectoryDevice>();
+    for (const ou of ouPaths) {
+      for (const d of await listStudentDevices(token, customerId, ou)) byId.set(d.deviceId, d);
+    }
+    const directory = [...byId.values()].filter((d) => d.deviceId && d.serialNumber && d.status !== "DEPROVISIONED");
     devicesSeen = directory.length;
 
     let telemetry: Awaited<ReturnType<typeof listBatteryTelemetry>> = [];
     try {
-      telemetry = await listBatteryTelemetry(token, since);
+      telemetry = await listBatteryTelemetry(token, customerId, since);
     } catch (e) {
       errors.push(`telemetry: ${(e as Error).message}`);
     }
@@ -60,7 +75,7 @@ export async function runCollector(opts: { trigger: "github" | "vercel" | "manua
     // 1) Devices (metadata + latest battery state)
     const deviceRows = directory.map((d) => {
       const t = telemetryById.get(d.deviceId);
-      const samples = normalizeSamples(t?.batteryStatusReport);
+      const samples = normalizeSamples(t?.batteryStatusReport, tz);
       const health = readHealth(t?.batteryStatusReport, t?.batteryInfo);
       const last = samples[samples.length - 1];
       return { d, samples, health, last };
@@ -119,7 +134,7 @@ export async function runCollector(opts: { trigger: "github" | "vercel" | "manua
     }
 
     // 3) One health snapshot per device per day
-    const today = toDbDate(schoolDateOf(new Date()));
+    const today = toDbDate(schoolDateOf(new Date(), tz));
     const healthRows = deviceRows.filter((r) => r.health.healthPct !== null || r.health.cycleCount !== null);
     await inBatches(healthRows, (chunk) =>
       prisma.$transaction(
@@ -170,7 +185,7 @@ export async function runCollector(opts: { trigger: "github" | "vercel" | "manua
       where: { id: run.id },
       data: { status, finishedAt: new Date(), devicesSeen, devicesReporting, samplesNew, pairingsChanged, errors: errors.length ? errors : undefined },
     });
-    return { status, runId: run.id, devicesSeen, devicesReporting, samplesNew, pairingsChanged, errors };
+    return { schoolId, status, runId: run.id, devicesSeen, devicesReporting, samplesNew, pairingsChanged, errors };
   } catch (e) {
     errors.push((e as Error).message);
     await prisma.crCollectorRun
@@ -179,6 +194,6 @@ export async function runCollector(opts: { trigger: "github" | "vercel" | "manua
         data: { status: "failed", finishedAt: new Date(), devicesSeen, devicesReporting, samplesNew, pairingsChanged, errors },
       })
       .catch(() => undefined);
-    return { status: "failed", runId: run.id, errors };
+    return { schoolId, status: "failed", runId: run.id, errors };
   }
 }

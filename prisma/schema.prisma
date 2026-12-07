@@ -481,6 +481,34 @@ model CampaignAward {
 // into its own app. All data comes from read-only Google APIs.
 // ============================================================================
 
+// Per-school add-on switch and settings. A school without a row (or with
+// enabled = false) does not have Charged & Ready at all: no menu, no pages,
+// no data pulls. This is what gets toggled when the add-on is sold to a school.
+model CrSchoolConfig {
+  schoolId            Int      @id @map("school_id")
+  enabled             Boolean  @default(false)
+  // Google Workspace connection (read-only). The service-account key itself
+  // stays in an environment variable, never in the database.
+  googleCustomerId    String?  @map("google_customer_id") @db.VarChar(40)
+  googleAdminSubject  String?  @map("google_admin_subject") @db.VarChar(255) // only for domain-wide delegation
+  studentOuPaths      String[] @map("student_ou_paths")
+  timezone            String   @default("America/New_York") @db.VarChar(64)
+  // School admin switches
+  collectorEnabled    Boolean  @default(false) @map("collector_enabled")
+  pointsEnabled       Boolean  @default(false) @map("points_enabled")
+  pointsPreview       Boolean  @default(true) @map("points_preview")
+  // Scoring (used by the points step)
+  arrivalCutoffMinutes Int     @default(570) @map("arrival_cutoff_minutes") // 9:30am local
+  chargedThresholdPct Int      @default(80) @map("charged_threshold_pct")
+  pointsArrived       Int      @default(1) @map("points_arrived")
+  streakLength        Int      @default(5) @map("streak_length")
+  pointsStreak        Int      @default(3) @map("points_streak")
+  createdAt           DateTime @default(now()) @map("created_at")
+  updatedAt           DateTime @updatedAt @map("updated_at")
+
+  @@map("cr_school_configs")
+}
+
 // One row per managed Chromebook in the student OUs (id = Google's deviceId).
 model CrDevice {
   id                String    @id @db.VarChar(64)

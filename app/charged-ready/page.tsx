@@ -1,6 +1,5 @@
+import { auth } from "@/auth";
 import { getOverview } from "@/lib/charged-ready/queries";
-import { isMissingTable } from "@/lib/charged-ready/config";
-import SetupNotice from "./SetupNotice";
 
 export const dynamic = "force-dynamic";
 
@@ -16,14 +15,8 @@ const CONDITION_LABEL = {
 } as const;
 
 export default async function ChargedReadyOverview() {
-  let data: Awaited<ReturnType<typeof getOverview>>;
-  try {
-    data = await getOverview();
-  } catch (e) {
-    if (isMissingTable(e)) return <SetupNotice />;
-    throw e;
-  }
-  const { devices, reporting24h, paired, runs, replacement, unpaired } = data;
+  const session = await auth();
+  const { devices, reporting24h, paired, runs, replacement, unpaired } = await getOverview(session!.user.schoolId!);
   const lastRun = runs[0];
 
   return (

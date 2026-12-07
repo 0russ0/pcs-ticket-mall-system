@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   batteryCondition,
-  easternMinutes,
+  localMinutes,
   nextAssignment,
   normalizeSamples,
   proposePairing,
@@ -19,8 +19,11 @@ test("school day is the Eastern calendar day, across DST", () => {
   assert.equal(schoolDateOf("2026-11-02T04:30:00Z"), "2026-11-01"); // 11:30pm EST after DST ends
   assert.equal(schoolDateOf("2026-11-02T05:30:00Z"), "2026-11-02");
   assert.equal(toDbDate("2026-10-15").toISOString(), "2026-10-15T00:00:00.000Z");
-  assert.equal(easternMinutes("2026-10-15T13:30:00Z"), 9 * 60 + 30);
-  assert.equal(easternMinutes("2026-12-15T14:30:00Z"), 9 * 60 + 30);
+  assert.equal(localMinutes("2026-10-15T13:30:00Z"), 9 * 60 + 30);
+  assert.equal(localMinutes("2026-12-15T14:30:00Z"), 9 * 60 + 30);
+  // another school's timezone
+  assert.equal(schoolDateOf("2026-10-16T03:30:00Z", "America/Los_Angeles"), "2026-10-15");
+  assert.equal(localMinutes("2026-10-15T16:30:00Z", "America/Chicago"), 11 * 60 + 30);
 });
 
 test("samples are flattened, deduped by time and sorted oldest first", () => {

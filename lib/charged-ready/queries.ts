@@ -1,6 +1,5 @@
 import { prisma } from "@/lib/prisma";
 import { batteryCondition } from "./core";
-import { CR_SCHOOL_ID } from "./config";
 
 export type ReplacementRow = {
   deviceId: string;
@@ -16,7 +15,7 @@ export type ReplacementRow = {
   confidence: string | null;
 };
 
-export async function getOverview(schoolId = CR_SCHOOL_ID) {
+export async function getOverview(schoolId: number) {
   const since24h = new Date(Date.now() - 24 * 3600_000);
   const [devices, reporting24h, paired, runs] = await Promise.all([
     prisma.crDevice.count({ where: { schoolId } }),

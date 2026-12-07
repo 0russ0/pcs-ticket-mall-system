@@ -1,9 +1,10 @@
 // Charged & Ready — read-only Google client (Chrome Management telemetry +
 // Admin SDK Directory). Service-account JWT signed with node:crypto, no SDK.
 //
-// Env:
-//   GOOGLE_CR_SA_KEY    the service-account JSON key (raw JSON or base64 of it)
-//   GOOGLE_CR_CUSTOMER  Google Workspace customer ID, e.g. C0xxxxxxx
+// Env: GOOGLE_CR_SA_KEY = the service-account JSON key (raw JSON or base64 of it).
+// Per school (cr_school_configs): Google customer ID, student OUs, and an
+// optional admin to impersonate when the school connects through domain-wide
+// delegation instead of assigning the read-only role to the service account.
 // Only GET requests are ever made, and only these two read-only scopes are requested.
 import crypto from "crypto";
 
@@ -14,14 +15,8 @@ const SCOPES = [
 
 type ServiceAccountKey = { client_email: string; private_key: string };
 
-export function googleConfigured(): boolean {
-  return !!process.env.GOOGLE_CR_SA_KEY && !!process.env.GOOGLE_CR_CUSTOMER;
-}
-
-export function customerId(): string {
-  const c = process.env.GOOGLE_CR_CUSTOMER;
-  if (!c) throw new Error("GOOGLE_CR_CUSTOMER is not set");
-  return c;
+export function googleKeyConfigured(): boolean {
+  return !!process.env.GOOGLE_CR_SA_KEY;
 }
 
 function loadKey(): ServiceAccountKey {
@@ -37,11 +32,12 @@ function b64url(input: Buffer | string) {
   return Buffer.from(input).toString("base64").replace(/=+$/, "").replace(/\+/g, "-").replace(/\//g, "_");
 }
 
-export function buildAssertion(key: ServiceAccountKey, now = Math.floor(Date.now() / 1000)): string {
+export function buildAssertion(key: ServiceAccountKey, subject?: string | null, now = Math.floor(Date.now() / 1000)): string {
   const header = b64url(JSON.stringify({ alg: "RS256", typ: "JWT" }));
   const claims = b64url(
     JSON.stringify({
       iss: key.client_email,
+      ...(subject ? { sub: subject } : {}),
       scope: SCOPES.join(" "),
       aud: "https://oauth2.googleapis.com/token",
       iat: now,
@@ -52,13 +48,13 @@ export function buildAssertion(key: ServiceAccountKey, now = Math.floor(Date.now
   return `${header}.${claims}.${b64url(signature)}`;
 }
 
-export async function getAccessToken(): Promise<string> {
+export async function getAccessToken(subject?: string | null): Promise<string> {
   const res = await fetch("https://oauth2.googleapis.com/token", {
     method: "POST",
     headers: { "content-type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams({
       grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer",
-      assertion: buildAssertion(loadKey()),
+      assertion: buildAssertion(loadKey(), subject),
     }),
     cache: "no-store",
   });
@@ -97,7 +93,7 @@ export type DirectoryDevice = {
 };
 
 /** Every Chromebook under the student OU (and its sub-OUs). */
-export async function listStudentDevices(token: string, orgUnitPath: string): Promise<DirectoryDevice[]> {
+export async function listStudentDevices(token: string, customerId: string, orgUnitPath: string): Promise<DirectoryDevice[]> {
   const out: DirectoryDevice[] = [];
   let pageToken = "";
   do {
@@ -112,7 +108,7 @@ export async function listStudentDevices(token: string, orgUnitPath: string): Pr
     if (pageToken) q.set("pageToken", pageToken);
     const page = await googleGet(
       token,
-      `https://admin.googleapis.com/admin/directory/v1/customer/${customerId()}/devices/chromeos?${q}`
+      `https://admin.googleapis.com/admin/directory/v1/customer/${encodeURIComponent(customerId)}/devices/chromeos?${q}`
     );
     out.push(...(page.chromeosdevices ?? []));
     pageToken = page.nextPageToken ?? "";
@@ -124,7 +120,7 @@ export async function listStudentDevices(token: string, orgUnitPath: string): Pr
 export type TelemetryDevice = { deviceId: string; serialNumber?: string; batteryInfo?: any[]; batteryStatusReport?: any[] };
 
 /** Battery telemetry for the whole fleet since `since` (filtered to students by the caller). */
-export async function listBatteryTelemetry(token: string, since: Date): Promise<TelemetryDevice[]> {
+export async function listBatteryTelemetry(token: string, customerId: string, since: Date): Promise<TelemetryDevice[]> {
   const out: TelemetryDevice[] = [];
   let pageToken = "";
   do {
@@ -136,7 +132,7 @@ export async function listBatteryTelemetry(token: string, since: Date): Promise<
     if (pageToken) q.set("pageToken", pageToken);
     const page = await googleGet(
       token,
-      `https://chromemanagement.googleapis.com/v1/customers/${customerId()}/telemetry/devices?${q}`
+      `https://chromemanagement.googleapis.com/v1/customers/${encodeURIComponent(customerId)}/telemetry/devices?${q}`
     );
     out.push(...(page.devices ?? []));
     pageToken = page.nextPageToken ?? "";

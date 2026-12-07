@@ -5,7 +5,15 @@ import { useRouter } from "next/navigation";
 
 type Flags = { collectorEnabled: boolean; pointsEnabled: boolean; pointsPreview: boolean };
 
-export default function CrSettingsClient({ initialFlags, googleReady }: { initialFlags: Flags; googleReady: boolean }) {
+export default function CrSettingsClient({
+  initialFlags,
+  googleReady,
+  studentOus,
+}: {
+  initialFlags: Flags;
+  googleReady: boolean;
+  studentOus: string[];
+}) {
   const router = useRouter();
   const [flags, setFlags] = useState(initialFlags);
   const [busy, setBusy] = useState(false);
@@ -48,7 +56,10 @@ export default function CrSettingsClient({ initialFlags, googleReady }: { initia
     <div className="card space-y-4">
       <h2 className="font-bold">Switches</h2>
       {!googleReady && (
-        <p className="text-sm text-amber-700">Google credentials aren&apos;t configured on the server yet, so no data can be pulled.</p>
+        <p className="text-sm text-amber-700">The Google connection isn&apos;t fully set up yet, so no data can be pulled.</p>
+      )}
+      {studentOus.length > 0 && (
+        <p className="text-xs text-gray-500">Student Chromebooks are read from: {studentOus.join(", ")}</p>
       )}
 
       <Toggle

@@ -10,7 +10,11 @@ type Row = Record<string, any>;
 
 function makeFakeDb() {
   const db = {
-    settings: new Map<string, string>([["cr_collector_enabled", "true"]]),
+    configs: new Map<number, Row>([
+      [1, { schoolId: 1, enabled: true, collectorEnabled: true, googleCustomerId: "C023j18hl", googleAdminSubject: null, studentOuPaths: ["/Central/Students"], timezone: "America/New_York" }],
+      [2, { schoolId: 2, enabled: false, collectorEnabled: true, googleCustomerId: "C999", googleAdminSubject: null, studentOuPaths: ["/Students"], timezone: "America/Chicago" }],
+    ]),
+    grants: [{ schoolId: 1, staffId: 50 }] as Row[],
     runs: [] as Row[],
     devices: new Map<string, Row>(),
     samples: new Map<string, Row>(),
@@ -24,11 +28,13 @@ function makeFakeDb() {
   };
   const prisma: any = {
     $transaction: (ops: Promise<unknown>[]) => Promise.all(ops),
-    adminSetting: {
-      findUnique: async ({ where }: any) => {
-        const v = db.settings.get(where.schoolId_settingKey.settingKey);
-        return v === undefined ? null : { settingValue: v };
-      },
+    crSchoolConfig: {
+      findUnique: async ({ where }: any) => db.configs.get(where.schoolId) ?? null,
+      findMany: async ({ where }: any) =>
+        [...db.configs.values()].filter((c) => c.enabled === where.enabled && c.collectorEnabled === where.collectorEnabled),
+    },
+    crStaffGrant: {
+      findUnique: async ({ where }: any) => db.grants.find((g) => g.staffId === where.staffId) ?? null,
     },
     crCollectorRun: {
       create: async ({ data }: any) => {
@@ -149,9 +155,11 @@ test("collector stores devices, samples, health and pairings, and is idempotent"
     return new Response("not found", { status: 404 });
   };
 
-  const { runCollector } = await import("../collector");
+  process.env.CHARGED_READY_ENABLED = "true";
+  const { runCollector, runCollectorForAllSchools } = await import("../collector");
+  const cfg = db.configs.get(1)! as any;
 
-  const r1 = await runCollector({ trigger: "manual" });
+  const r1 = await runCollector(cfg, { trigger: "manual" });
   assert.equal(r1.status, "ok", JSON.stringify(r1));
   assert.equal(r1.devicesSeen, 2); // deprovisioned device skipped
   assert.equal(r1.devicesReporting, 1);
@@ -168,20 +176,63 @@ test("collector stores devices, samples, health and pairings, and is idempotent"
   assert.ok(calls.filter((c) => !c.includes("oauth2")).every((c) => c.startsWith("GET ")));
 
   // Second run: nothing new, no pairing churn
-  const r2 = await runCollector({ trigger: "github" });
+  const r2 = await runCollector(cfg, { trigger: "github" });
   assert.equal(r2.samplesNew, 0);
   assert.equal(r2.pairingsChanged, 0);
   assert.equal(db.samples.size, 2);
 
   // A manual pairing survives later runs
   db.assignments.set("dev-a", { ...db.assignments.get("dev-a")!, studentId: 2, source: "manual" });
-  await runCollector({ trigger: "github" });
+  await runCollector(cfg, { trigger: "github" });
   assert.equal(db.assignments.get("dev-a")!.studentId, 2);
 
-  // Switched off -> skipped, nothing recorded
-  db.settings.set("cr_collector_enabled", "false");
+  // Scheduled run only covers schools with the add-on on AND collector on (school 2 is off)
+  const all = await runCollectorForAllSchools("github");
+  assert.deepEqual(all.map((r) => r.schoolId), [1]);
+
+  // School switches its collector off -> scheduled run does nothing
+  db.configs.get(1)!.collectorEnabled = false;
   const runsBefore = db.runs.length;
-  const r4 = await runCollector({ trigger: "github" });
-  assert.equal(r4.status, "skipped");
+  assert.equal((await runCollectorForAllSchools("github")).length, 0);
   assert.equal(db.runs.length, runsBefore);
+
+  // Deployment kill switch off -> nothing at all
+  db.configs.get(1)!.collectorEnabled = true;
+  process.env.CHARGED_READY_ENABLED = "false";
+  assert.equal((await runCollectorForAllSchools("github")).length, 0);
+  process.env.CHARGED_READY_ENABLED = "true";
+});
+
+test("access: add-on must be deployed and enabled for the user's school", async () => {
+  // lib/prisma.ts captured the first fake client when it loaded; reuse it with fresh state.
+  const prisma = (globalThis as any).prisma;
+  const fresh = makeFakeDb();
+  Object.assign(prisma, fresh.prisma);
+  const db = fresh.db;
+  const { hasCrAccess } = await import("../config");
+  const admin1 = { role: "admin", staffId: 1, schoolId: 1 };
+  const teacherGranted = { role: "teacher", staffId: 50, schoolId: 1 };
+  const teacherPlain = { role: "teacher", staffId: 51, schoolId: 1 };
+  const admin2 = { role: "admin", staffId: 2, schoolId: 2 };
+
+  process.env.CHARGED_READY_ENABLED = "true";
+  assert.equal(await hasCrAccess(admin1), true);
+  assert.equal(await hasCrAccess(teacherGranted), true);
+  assert.equal(await hasCrAccess(teacherPlain), false);
+  assert.equal(await hasCrAccess(admin2), false); // school 2 doesn't have the add-on
+  assert.equal(await hasCrAccess({ role: "student", schoolId: 1 }), false);
+
+  db.configs.get(1)!.enabled = false; // add-on switched off for the school
+  assert.equal(await hasCrAccess(admin1), false);
+  db.configs.get(1)!.enabled = true;
+
+  process.env.CHARGED_READY_ENABLED = "false"; // deployment kill switch
+  assert.equal(await hasCrAccess(admin1), false);
+
+  // A database error never breaks the caller (nav bar)
+  process.env.CHARGED_READY_ENABLED = "true";
+  prisma.crSchoolConfig.findUnique = async () => {
+    throw Object.assign(new Error("relation does not exist"), { code: "P2021" });
+  };
+  assert.equal(await hasCrAccess(admin1), false);
 });

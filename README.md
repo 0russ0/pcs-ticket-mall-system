@@ -117,40 +117,45 @@ real address via Prisma Studio (`npx prisma studio`) to get started.
 ## Charged & Ready (Chromebook battery add-on)
 
 Tracks how well students keep their Chromebooks charged and which batteries need
-replacing, using **read-only** Google data. Lives entirely in `lib/charged-ready/`,
-`app/charged-ready/`, `app/api/charged-ready/` and `app/api/cron/cr-collect/`, with its
-own `cr_*` tables (no foreign keys into core tables), so it can be split out later.
-Touch points with the rest of Bulldog Bank: the nav link (`components/NavBar.tsx`),
-the student list (read-only), and — in a later step — awarding points.
+replacing, using **read-only** Google data. It is an **add-on**: all code lives in
+`lib/charged-ready/`, `app/charged-ready/`, `app/api/charged-ready/` and
+`app/api/cron/cr-collect/`, with its own `cr_*` tables (no foreign keys into core
+tables). The only edits to existing files are the nav link in `components/NavBar.tsx`,
+one daily cron line in `vercel.json`, and the new models appended to `prisma/schema.prisma`.
 
-**Who sees it:** admins, plus "C&R admins" (teachers/power users added under
-Charged & Ready → Settings). Access is checked per request, so adding or removing a
-C&R admin needs no sign-out.
+**Two locks, both must be open, or the add-on is invisible and inert**
+1. `CHARGED_READY_ENABLED=true` (Vercel env var): deployment-wide kill switch.
+   Unset = no menu link, pages 404, APIs 404, cron does nothing.
+2. A `cr_school_configs` row with `enabled = true` for the school: the add-on is
+   switched on for that school (this is what is toggled when it is sold to a school).
 
-**Setup**
-1. Google (done once, read-only): Chrome Management API + Admin SDK API enabled;
-   service account with a custom admin role holding only *Manage ChromeOS Devices
-   (read only)*; Device settings for the student OU: *Report device telemetry* on,
-   *Device status report upload frequency* = 60 minutes.
-2. Vercel env vars (Production): `GOOGLE_CR_SA_KEY` (the JSON key, or base64 of it),
-   `GOOGLE_CR_CUSTOMER` (e.g. `C023j18hl`). Optional: `CR_STUDENT_OU_PATH`
-   (default `/Central/Students`), `CR_SCHOOL_ID` (default `1`).
-3. Create the tables: `npx prisma db push` (adds `cr_*` tables only).
-4. GitHub → Settings → Secrets and variables → Actions: `CR_COLLECT_URL`
-   (`https://pcs-ticket-mall-system.vercel.app/api/cron/cr-collect?trigger=github`)
-   and `CRON_SECRET` (same value as in Vercel).
-5. Charged & Ready → Settings: *Pull data now* to test, then switch on *Collect battery data*.
+Within an enabled school, its admins control **Collect battery data**, **Charged & Ready
+points** and **Preview mode** on Charged & Ready → Settings (columns on the same row).
 
-**Schedule:** GitHub Actions calls the collector hourly 11:07–23:07 UTC on weekdays
-(Vercel Hobby only allows daily crons); `vercel.json` adds one daily backstop run.
-Each run asks Google for the last ~6–48 h and dedupes, so missed runs lose nothing
-as long as one run happens within ~2 days.
+**Who sees it:** admins of an enabled school, plus "C&R admins" (teachers/power users
+added on Charged & Ready → Settings). Checked per request, so no sign-out needed.
 
-**Switches** (Charged & Ready → Settings, stored in `admin_settings`):
-`cr_collector_enabled` (default off), `cr_points_enabled` (default off),
-`cr_points_preview` (default on).
+**Per-school Google connection** (`cr_school_configs`): `google_customer_id`,
+`student_ou_paths` (one or more OUs, sub-OUs included), `timezone`, and optional
+`google_admin_subject` (only when the school connects by domain-wide delegation rather
+than assigning the read-only role to the service account). The service-account key is
+never stored in the database: `GOOGLE_CR_SA_KEY` env var (JSON or base64 of it).
+
+**Google setup per school (read-only):** Chrome Management API + Admin SDK API enabled on
+the service account's project; the school's Admin console grants *Manage ChromeOS Devices
+(read only)*; Device settings for the student OU: *Report device telemetry* on,
+*Device status report upload frequency* = 60 minutes.
+
+**Enable for a school:** create the tables, then insert its row, e.g.
+`INSERT INTO cr_school_configs (school_id, enabled, google_customer_id, student_ou_paths, updated_at) VALUES (1, true, 'C023j18hl', ARRAY['/Central/Students'], now());`
+(In the multi-school platform this becomes a toggle in the provisioning console.)
+
+**Schedule:** hourly on school days via a GitHub Actions workflow (Vercel Hobby only allows
+daily crons) plus one daily backstop in `vercel.json`. Each run covers every school with
+the add-on and its collector on, asks Google for the last ~6–48 h and dedupes, so a missed
+run loses nothing.
 
 **Tests:** `npx tsx --test lib/charged-ready/__tests__/*.test.ts`
 
-**Privacy:** device data linked to a student is part of the student record. Only
-admins and C&R admins can see it; nothing student-identifying is logged.
+**Privacy:** device data linked to a student is part of the student record. Only that
+school's admins and C&R admins can see it; nothing student-identifying is logged.

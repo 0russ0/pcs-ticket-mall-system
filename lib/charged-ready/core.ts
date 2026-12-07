@@ -1,13 +1,14 @@
 // Charged & Ready — pure logic (no database, no network) so it can be unit
 // tested and reused if the module is ever split out of Bulldog Bank.
 
+/** Default school timezone; each school can set its own in cr_school_configs. */
 export const CR_TIMEZONE = "America/New_York";
 
-/** YYYY-MM-DD for an instant, in Eastern time (the school's calendar day). */
-export function schoolDateOf(instant: string | Date): string {
+/** YYYY-MM-DD for an instant, in the school's timezone (the school's calendar day). */
+export function schoolDateOf(instant: string | Date, timeZone: string = CR_TIMEZONE): string {
   const d = typeof instant === "string" ? new Date(instant) : instant;
   return new Intl.DateTimeFormat("en-CA", {
-    timeZone: CR_TIMEZONE,
+    timeZone,
     year: "numeric",
     month: "2-digit",
     day: "2-digit",
@@ -22,11 +23,11 @@ export function toDbDate(ymd: string): Date {
   return new Date(`${ymd}T00:00:00.000Z`);
 }
 
-/** Minutes after midnight, Eastern time. */
-export function easternMinutes(instant: string | Date): number {
+/** Minutes after midnight in the school's timezone. */
+export function localMinutes(instant: string | Date, timeZone: string = CR_TIMEZONE): number {
   const d = typeof instant === "string" ? new Date(instant) : instant;
   const parts = new Intl.DateTimeFormat("en-US", {
-    timeZone: CR_TIMEZONE,
+    timeZone,
     hour: "2-digit",
     minute: "2-digit",
     hour12: false,
@@ -60,7 +61,7 @@ export type NormalizedSample = {
  * from Google is turned into oldest-first).
  */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-export function normalizeSamples(statusReports: any[] | undefined | null): NormalizedSample[] {
+export function normalizeSamples(statusReports: any[] | undefined | null, timeZone: string = CR_TIMEZONE): NormalizedSample[] {
   const seen = new Map<number, NormalizedSample>();
   for (const report of statusReports ?? []) {
     for (const s of report?.sample ?? []) {
@@ -70,7 +71,7 @@ export function normalizeSamples(statusReports: any[] | undefined | null): Norma
       const pct = num(s.chargeRate);
       seen.set(t.getTime(), {
         reportTime: t,
-        schoolDate: schoolDateOf(t),
+        schoolDate: schoolDateOf(t, timeZone),
         chargePct: pct === null ? null : Math.max(0, Math.min(100, Math.round(pct))),
         status: typeof s.status === "string" ? s.status.slice(0, 40) : null,
         dischargeRate: num(s.dischargeRate),
