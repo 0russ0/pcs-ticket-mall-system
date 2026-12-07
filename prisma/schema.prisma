@@ -471,3 +471,192 @@ model CampaignAward {
   @@index([campaignId, studentId])
   @@map("campaign_awards")
 }
+
+// ============================================================================
+// Charged & Ready (Chromebook battery monitoring add-on)
+//
+// Self-contained module: every table is prefixed cr_ and none of them has a
+// foreign key into the core Bulldog Bank tables (studentId / staffId are plain
+// integers), so no existing model changes and the module can later be split
+// into its own app. All data comes from read-only Google APIs.
+// ============================================================================
+
+// One row per managed Chromebook in the student OUs (id = Google's deviceId).
+model CrDevice {
+  id                String    @id @db.VarChar(64)
+  schoolId          Int       @map("school_id")
+  serialNumber      String    @map("serial_number") @db.VarChar(64)
+  assetId           String?   @map("asset_id") @db.VarChar(100)
+  model             String?   @db.VarChar(200)
+  orgUnitPath       String?   @map("org_unit_path") @db.VarChar(300)
+  deviceStatus      String?   @map("device_status") @db.VarChar(40)
+  designCapacity    Int?      @map("design_capacity")
+  lastSyncAt        DateTime? @map("last_sync_at")
+  lastSampleAt      DateTime? @map("last_sample_at")
+  lastChargePct     Int?      @map("last_charge_pct")
+  lastHealthPct     Float?    @map("last_health_pct")
+  lastGoogleHealth  String?   @map("last_google_health") @db.VarChar(40)
+  lastCycleCount    Int?      @map("last_cycle_count")
+  createdAt         DateTime  @default(now()) @map("created_at")
+  updatedAt         DateTime  @updatedAt @map("updated_at")
+
+  samples    CrSample[]
+  health     CrHealthSnapshot[]
+  assignment CrAssignment?
+
+  @@index([schoolId, serialNumber])
+  @@map("cr_devices")
+}
+
+// Individual battery readings. Google only keeps recent data, so this table
+// is the history. Unique per (device, reading time) so repeated pulls dedupe.
+model CrSample {
+  id                Int      @id @default(autoincrement())
+  deviceId          String   @map("device_id") @db.VarChar(64)
+  reportTime        DateTime @map("report_time")
+  schoolDate        DateTime @map("school_date") @db.Date
+  chargePct         Int?     @map("charge_pct")
+  status            String?  @db.VarChar(40)
+  dischargeRate     Int?     @map("discharge_rate")
+  remainingCapacity Int?     @map("remaining_capacity")
+  voltage           Int?
+  current           Int?
+  temperature       Int?
+  createdAt         DateTime @default(now()) @map("created_at")
+
+  device CrDevice @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+
+  @@unique([deviceId, reportTime])
+  @@index([schoolDate])
+  @@map("cr_samples")
+}
+
+// One battery-health reading per device per school day.
+model CrHealthSnapshot {
+  id                 Int      @id @default(autoincrement())
+  deviceId           String   @map("device_id") @db.VarChar(64)
+  snapshotDate       DateTime @map("snapshot_date") @db.Date
+  fullChargeCapacity Int?     @map("full_charge_capacity")
+  designCapacity     Int?     @map("design_capacity")
+  healthPct          Float?   @map("health_pct")
+  cycleCount         Int?     @map("cycle_count")
+  googleHealth       String?  @map("google_health") @db.VarChar(40)
+
+  device CrDevice @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+
+  @@unique([deviceId, snapshotDate])
+  @@map("cr_health_snapshots")
+}
+
+// Current device -> student pairing. Manual pairings are never overwritten
+// by the collector.
+model CrAssignment {
+  deviceId     String   @id @map("device_id") @db.VarChar(64)
+  schoolId     Int      @map("school_id")
+  studentId    Int?     @map("student_id")
+  userEmail    String?  @map("user_email") @db.VarChar(255)
+  source       String   @db.VarChar(20) // recent_user | manual
+  confidence   String   @db.VarChar(10) // high | medium | low | none
+  setByStaffId Int?     @map("set_by_staff_id")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  device CrDevice @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+
+  @@index([schoolId, studentId])
+  @@map("cr_assignments")
+}
+
+// Every pairing change, so a day's readings can be traced to who had the device.
+model CrAssignmentLog {
+  id           Int      @id @default(autoincrement())
+  deviceId     String   @map("device_id") @db.VarChar(64)
+  studentId    Int?     @map("student_id")
+  source       String   @db.VarChar(20)
+  confidence   String   @db.VarChar(10)
+  setByStaffId Int?     @map("set_by_staff_id")
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  @@index([deviceId, createdAt])
+  @@map("cr_assignment_log")
+}
+
+// Per student per school day roll-up (filled in by the scoring step).
+model CrDailySummary {
+  id                  Int       @id @default(autoincrement())
+  schoolId            Int       @map("school_id")
+  studentId           Int       @map("student_id")
+  schoolDate          DateTime  @map("school_date") @db.Date
+  deviceId            String?   @map("device_id") @db.VarChar(64)
+  firstSampleAt       DateTime? @map("first_sample_at")
+  arrivalChargePct    Int?      @map("arrival_charge_pct")
+  arrivalStatus       String?   @map("arrival_status") @db.VarChar(40)
+  minChargePct        Int?      @map("min_charge_pct")
+  sampleCount         Int       @default(0) @map("sample_count")
+  chargingSamples     Int       @default(0) @map("charging_samples")
+  lowBatterySamples   Int       @default(0) @map("low_battery_samples")
+  outcome             String    @db.VarChar(20) // charged | not_charged | no_data | excused | paused
+  streak              Int       @default(0)
+  pointsAwarded       Int       @default(0) @map("points_awarded")
+  pointAwardId        Int?      @unique @map("point_award_id")
+  createdAt           DateTime  @default(now()) @map("created_at")
+  updatedAt           DateTime  @updatedAt @map("updated_at")
+
+  @@unique([studentId, schoolDate])
+  @@index([schoolId, schoolDate])
+  @@map("cr_daily_summaries")
+}
+
+// Per-student switch to pause Charged & Ready points (data still collected).
+model CrStudentSetting {
+  studentId     Int      @id @map("student_id")
+  schoolId      Int      @map("school_id")
+  pointsPaused  Boolean  @default(false) @map("points_paused")
+  note          String?  @db.VarChar(300)
+  updatedByStaffId Int?  @map("updated_by_staff_id")
+  updatedAt     DateTime @updatedAt @map("updated_at")
+
+  @@index([schoolId])
+  @@map("cr_student_settings")
+}
+
+// Days that never count (holidays, PD days, snow days).
+model CrNonSchoolDay {
+  id         Int      @id @default(autoincrement())
+  schoolId   Int      @map("school_id")
+  schoolDate DateTime @map("school_date") @db.Date
+  label      String?  @db.VarChar(100)
+
+  @@unique([schoolId, schoolDate])
+  @@map("cr_non_school_days")
+}
+
+// "C&R admin" permission: a teacher (or power user) granted access to the
+// Charged & Ready pages. Admins always have access.
+model CrStaffGrant {
+  id               Int      @id @default(autoincrement())
+  schoolId         Int      @map("school_id")
+  staffId          Int      @unique @map("staff_id")
+  createdByStaffId Int?     @map("created_by_staff_id")
+  createdAt        DateTime @default(now()) @map("created_at")
+
+  @@index([schoolId])
+  @@map("cr_staff_grants")
+}
+
+// One row per collector run, for the status panel and troubleshooting.
+model CrCollectorRun {
+  id                Int       @id @default(autoincrement())
+  schoolId          Int       @map("school_id")
+  trigger           String    @db.VarChar(20) // github | vercel | manual
+  startedAt         DateTime  @default(now()) @map("started_at")
+  finishedAt        DateTime? @map("finished_at")
+  status            String    @db.VarChar(20) // running | ok | partial | failed | skipped
+  devicesSeen       Int       @default(0) @map("devices_seen")
+  devicesReporting  Int       @default(0) @map("devices_reporting")
+  samplesNew        Int       @default(0) @map("samples_new")
+  pairingsChanged   Int       @default(0) @map("pairings_changed")
+  errors            Json?
+
+  @@index([schoolId, startedAt])
+  @@map("cr_collector_runs")
+}

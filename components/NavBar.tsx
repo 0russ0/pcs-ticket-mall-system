@@ -3,6 +3,7 @@ import Image from "next/image";
 import { auth, signOut } from "@/auth";
 import DesktopNav, { type NavItem } from "./DesktopNav";
 import MobileMenu from "./MobileMenu";
+import { hasCrAccess } from "@/lib/charged-ready/config";
 
 const STUDENT_LINKS: NavItem[] = [
   { href: "/dashboard", label: "Home" },
@@ -68,11 +69,17 @@ export default async function NavBar() {
   if (!session?.user) return null;
 
   const role = session.user.role;
-  const items =
+  let items =
     role === "admin" ? ADMIN_LINKS
     : role === "teacher" ? TEACHER_LINKS
     : role === "power_user" ? POWER_USER_LINKS
     : STUDENT_LINKS;
+
+  // Charged & Ready add-on: admins and C&R admins only. hasCrAccess never
+  // throws (returns false on any error), so it can't break the nav.
+  if (role !== "student" && (await hasCrAccess(session.user))) {
+    items = [...items, { href: "/charged-ready", label: "Charged & Ready" }];
+  }
 
   return (
     <header className="sticky top-0 z-20 bg-white border-b border-gray-200">
