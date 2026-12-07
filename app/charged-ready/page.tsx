@@ -16,6 +16,9 @@ const CONDITION_LABEL = {
 
 export default async function ChargedReadyOverview() {
   const session = await auth();
+  // C&R admins (teachers/power users added by email) see the pertinent info only;
+  // battery cycle counts and the replace-now/soon status are for admins.
+  const isAdmin = session?.user?.role === "admin";
   const { devices, reporting24h, paired, runs, replacement, unpaired } = await getOverview(session!.user.schoolId!);
   const lastRun = runs[0];
 
@@ -45,8 +48,10 @@ export default async function ChargedReadyOverview() {
         <div>
           <h2 className="font-bold">Batteries needing replacement</h2>
           <p className="text-xs text-gray-500">
-            Health = how much charge the battery holds now compared with new. Google&apos;s own flag is used when present;
-            otherwise under 50% = replace now, under 60% = replace soon, under 70% = worn.
+            Health = how much charge the battery holds now compared with new.
+            {isAdmin && (
+              <> Google&apos;s own flag is used when present; otherwise under 50% = replace now, under 60% = replace soon, under 70% = worn.</>
+            )}
           </p>
         </div>
         {replacement.length === 0 ? (
@@ -61,8 +66,8 @@ export default async function ChargedReadyOverview() {
                   <th className="py-2 pr-3">Student</th>
                   <th className="py-2 pr-3">Grade</th>
                   <th className="py-2 pr-3 text-right">Health</th>
-                  <th className="py-2 pr-3 text-right">Cycles</th>
-                  <th className="py-2">Status</th>
+                  {isAdmin && <th className="py-2 pr-3 text-right">Cycles</th>}
+                  {isAdmin && <th className="py-2">Status</th>}
                 </tr>
               </thead>
               <tbody className="divide-y">
@@ -73,10 +78,12 @@ export default async function ChargedReadyOverview() {
                     <td className="py-2 pr-3">{r.student?.name ?? <span className="text-gray-400">Unpaired</span>}</td>
                     <td className="py-2 pr-3">{r.student?.grade ?? "—"}</td>
                     <td className="py-2 pr-3 text-right">{r.healthPct !== null ? `${Math.round(r.healthPct)}%` : "—"}</td>
-                    <td className="py-2 pr-3 text-right">{r.cycleCount ?? "—"}</td>
-                    <td className="py-2">
-                      <span className={`badge ${CONDITION_LABEL[r.condition].cls}`}>{CONDITION_LABEL[r.condition].text}</span>
-                    </td>
+                    {isAdmin && <td className="py-2 pr-3 text-right">{r.cycleCount ?? "—"}</td>}
+                    {isAdmin && (
+                      <td className="py-2">
+                        <span className={`badge ${CONDITION_LABEL[r.condition].cls}`}>{CONDITION_LABEL[r.condition].text}</span>
+                      </td>
+                    )}
                   </tr>
                 ))}
               </tbody>
