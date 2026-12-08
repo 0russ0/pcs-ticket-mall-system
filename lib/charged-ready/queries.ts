@@ -1,5 +1,5 @@
 import { prisma } from "@/lib/prisma";
-import { batteryCondition } from "./core";
+import { batteryCondition, normalizeOuPaths } from "./core";
 
 export type ReplacementRow = {
   deviceId: string;
@@ -15,21 +15,41 @@ export type ReplacementRow = {
   confidence: string | null;
 };
 
-export async function getOverview(schoolId: number) {
+/**
+ * Devices in scope = this school's devices whose Google OU is one of the
+ * school's configured student OUs (or below one). Devices collected earlier
+ * from other OUs, or moved out since, are kept in history but not shown.
+ */
+function deviceScope(schoolId: number, ouPaths: string[]) {
+  const ous = normalizeOuPaths(ouPaths);
+  return {
+    schoolId,
+    OR: ous.length
+      ? ous.flatMap((p) => [{ orgUnitPath: p }, { orgUnitPath: { startsWith: `${p}/` } }])
+      : [{ id: "__none__" }],
+  };
+}
+
+export async function getOverview(schoolId: number, ouPaths: string[]) {
+  const scope = deviceScope(schoolId, ouPaths);
   const since24h = new Date(Date.now() - 24 * 3600_000);
   const [devices, reporting24h, paired, runs] = await Promise.all([
-    prisma.crDevice.count({ where: { schoolId } }),
-    prisma.crDevice.count({ where: { schoolId, lastSampleAt: { gte: since24h } } }),
-    prisma.crAssignment.count({ where: { schoolId, studentId: { not: null } } }),
+    prisma.crDevice.count({ where: scope }),
+    prisma.crDevice.count({ where: { AND: [scope, { lastSampleAt: { gte: since24h } }] } }),
+    prisma.crAssignment.count({ where: { schoolId, studentId: { not: null }, device: scope } }),
     prisma.crCollectorRun.findMany({ where: { schoolId }, orderBy: { startedAt: "desc" }, take: 5 }),
   ]);
 
   const worn = await prisma.crDevice.findMany({
     where: {
-      schoolId,
-      OR: [
-        { lastGoogleHealth: { in: ["BATTERY_REPLACE_NOW", "BATTERY_REPLACE_SOON"] } },
-        { lastHealthPct: { lt: 70 } },
+      AND: [
+        scope,
+        {
+          OR: [
+            { lastGoogleHealth: { in: ["BATTERY_REPLACE_NOW", "BATTERY_REPLACE_SOON"] } },
+            { lastHealthPct: { lt: 70 } },
+          ],
+        },
       ],
     },
     include: { assignment: true },
@@ -37,7 +57,7 @@ export async function getOverview(schoolId: number) {
   });
 
   const unpaired = await prisma.crDevice.findMany({
-    where: { schoolId, OR: [{ assignment: null }, { assignment: { studentId: null } }] },
+    where: { AND: [scope, { OR: [{ assignment: null }, { assignment: { studentId: null } }] }] },
     orderBy: { lastSyncAt: "desc" },
     take: 100,
   });

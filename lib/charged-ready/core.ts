@@ -183,3 +183,19 @@ export function telemetryWindowStart(lastGoodRunStart: Date | null, now: Date = 
   const withOverlap = lastGoodRunStart.getTime() - 6 * 3600_000;
   return new Date(Math.max(withOverlap, now.getTime() - maxBack));
 }
+
+/** Normalize configured OU paths: trim, no trailing slash, drop blanks/duplicates. */
+export function normalizeOuPaths(paths: string[] | null | undefined): string[] {
+  const out = new Set<string>();
+  for (const p of paths ?? []) {
+    const t = p.trim().replace(/\/+$/, "");
+    if (t) out.add(t);
+  }
+  return [...out];
+}
+
+/** Is a device's OU one of the configured OUs or underneath one of them? */
+export function inOuScope(orgUnitPath: string | null | undefined, ouPaths: string[]): boolean {
+  if (!orgUnitPath) return false;
+  return normalizeOuPaths(ouPaths).some((p) => orgUnitPath === p || orgUnitPath.startsWith(`${p}/`));
+}

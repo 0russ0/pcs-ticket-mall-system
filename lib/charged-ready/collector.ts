@@ -4,7 +4,7 @@
 import { prisma } from "@/lib/prisma";
 import { schoolsToCollect, type CrSchoolConfig } from "./config";
 import { getAccessToken, googleKeyConfigured, listBatteryTelemetry, listStudentDevices, type DirectoryDevice } from "./google";
-import { nextAssignment, normalizeSamples, proposePairing, readHealth, schoolDateOf, telemetryWindowStart, toDbDate } from "./core";
+import { inOuScope, nextAssignment, normalizeOuPaths, normalizeSamples, proposePairing, readHealth, schoolDateOf, telemetryWindowStart, toDbDate } from "./core";
 
 export type CollectorResult = {
   schoolId?: number;
@@ -38,7 +38,7 @@ export async function runCollector(cfg: CrSchoolConfig, opts: { trigger: "github
   if (!googleKeyConfigured()) return { schoolId, status: "skipped", reason: "Google key is not configured on the server" };
   const customerId = cfg.googleCustomerId || process.env.GOOGLE_CR_CUSTOMER || "";
   if (!customerId) return { schoolId, status: "skipped", reason: "No Google customer ID set for this school" };
-  const ouPaths = cfg.studentOuPaths.length ? cfg.studentOuPaths : [];
+  const ouPaths = normalizeOuPaths(cfg.studentOuPaths);
   if (!ouPaths.length) return { schoolId, status: "skipped", reason: "No student OU set for this school" };
   const tz = cfg.timezone || "America/New_York";
 
@@ -61,7 +61,10 @@ export async function runCollector(cfg: CrSchoolConfig, opts: { trigger: "github
     for (const ou of ouPaths) {
       for (const d of await listStudentDevices(token, customerId, ou)) byId.set(d.deviceId, d);
     }
-    const directory = [...byId.values()].filter((d) => d.deviceId && d.serialNumber && d.status !== "DEPROVISIONED");
+    // Only devices inside the configured OUs (Google returns sub-OUs too; this is a safety check).
+    const directory = [...byId.values()].filter(
+      (d) => d.deviceId && d.serialNumber && d.status !== "DEPROVISIONED" && inOuScope(d.orgUnitPath, ouPaths)
+    );
     devicesSeen = directory.length;
 
     let telemetry: Awaited<ReturnType<typeof listBatteryTelemetry>> = [];

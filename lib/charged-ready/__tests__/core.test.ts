@@ -3,6 +3,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   batteryCondition,
+  inOuScope,
+  normalizeOuPaths,
   localMinutes,
   nextAssignment,
   normalizeSamples,
@@ -101,4 +103,16 @@ test("telemetry window overlaps the last run and is bounded", () => {
   assert.equal(telemetryWindowStart(null, now).toISOString(), "2026-10-18T18:00:00.000Z");
   assert.equal(telemetryWindowStart(new Date("2026-10-20T17:00:00Z"), now).toISOString(), "2026-10-20T11:00:00.000Z");
   assert.equal(telemetryWindowStart(new Date("2026-10-01T17:00:00Z"), now).toISOString(), "2026-10-17T18:00:00.000Z");
+});
+
+test("OU scope: only the configured grade OUs (and below), never the parent", () => {
+  const grades = ["2nd", "3rd", "4th", "5th", "6th", "7th", "8th"].map((g) => `/Central/Students/${g} Grade`);
+  assert.equal(inOuScope("/Central/Students/4th Grade", grades), true);
+  assert.equal(inOuScope("/Central/Students/8th Grade/Loaners", grades), true);
+  assert.equal(inOuScope("/Central/Students", grades), false); // devices sitting directly in Students
+  assert.equal(inOuScope("/Central/Students/TESTER", grades), false);
+  assert.equal(inOuScope("/Central/Staff/Teachers", grades), false);
+  assert.equal(inOuScope("/Central/Students/2nd Grade Extra", grades), false); // prefix but not a sub-OU
+  assert.equal(inOuScope(null, grades), false);
+  assert.deepEqual(normalizeOuPaths([" /Central/Students/2nd Grade/ ", "", "/Central/Students/2nd Grade"]), ["/Central/Students/2nd Grade"]);
 });

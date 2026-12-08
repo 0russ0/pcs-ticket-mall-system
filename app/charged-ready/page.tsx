@@ -1,5 +1,7 @@
 import { auth } from "@/auth";
+import { notFound } from "next/navigation";
 import { getOverview } from "@/lib/charged-ready/queries";
+import { getEnabledConfig } from "@/lib/charged-ready/config";
 
 export const dynamic = "force-dynamic";
 
@@ -19,7 +21,9 @@ export default async function ChargedReadyOverview() {
   // C&R admins (teachers/power users added by email) see the pertinent info only;
   // battery cycle counts and the replace-now/soon status are for admins.
   const isAdmin = session?.user?.role === "admin";
-  const { devices, reporting24h, paired, runs, replacement, unpaired } = await getOverview(session!.user.schoolId!);
+  const cfg = await getEnabledConfig(session?.user?.schoolId);
+  if (!cfg) notFound();
+  const { devices, reporting24h, paired, runs, replacement, unpaired } = await getOverview(cfg.schoolId, cfg.studentOuPaths);
   const lastRun = runs[0];
 
   return (
